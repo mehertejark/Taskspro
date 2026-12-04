@@ -39,8 +39,26 @@ const PRIORITY_COLOR = {
   L: { bg: "#e8f5e9", text: "#2e7d32", border: "#a5d6a7" },
 };
 
-// A task is planned for today when task.today === "T" (blank/null/undefined otherwise)
-const isToday = (t) => t.today === "T";
+// Timeline cycle: (blank) -> Q -> T -> 2 -> (blank)
+const TIMELINE_VALUES = [null, "Q", "T", "2"];
+const TIMELINE_META = {
+  Q: { label: "Quick",    bg: "#e0f2f1", text: "#00695c", border: "#80cbc4" },
+  T: { label: "Today",    bg: "#f3e8fd", text: "#8e24aa", border: "#ce93d8" },
+  "2": { label: "Tomorrow", bg: "#e3f2fd", text: "#1565c0", border: "#90caf9" },
+};
+const TIMELINE_ORDER = { Q: 0, T: 1, "2": 2 };
+
+// Backward-compatible helper (reads task.timeline or legacy task.today)
+const getTaskTimeline = (t) => {
+  const val = t.timeline !== undefined ? t.timeline : t.today;
+  return val === "Q" || val === "T" || val === "2" ? val : null;
+};
+
+function nextTimeline(curr) {
+  const normalized = curr === "Q" || curr === "T" || curr === "2" ? curr : null;
+  const idx = TIMELINE_VALUES.indexOf(normalized);
+  return TIMELINE_VALUES[(idx + 1) % TIMELINE_VALUES.length];
+}
 
 function sortActiveTasks(tasks, sort) {
   const active = tasks.filter((t) => !t.completed);
@@ -56,6 +74,17 @@ function sortActiveTasks(tasks, sort) {
       if (a.rank == null) return 1;
       if (b.rank == null) return -1;
       return a.rank - b.rank;
+    });
+  } else if (sort === "timeline") {
+    const PORD = { H: 0, M: 1, L: 2 };
+    s.sort((a, b) => {
+      const ta = TIMELINE_ORDER[getTaskTimeline(a)] ?? 9;
+      const tb = TIMELINE_ORDER[getTaskTimeline(b)] ?? 9;
+      if (ta !== tb) return ta - tb;
+      if (a.rank != null && b.rank == null) return -1;
+      if (a.rank == null && b.rank != null) return 1;
+      if (a.rank != null && b.rank != null && a.rank !== b.rank) return a.rank - b.rank;
+      return (PORD[a.priority] ?? 9) - (PORD[b.priority] ?? 9);
     });
   }
   return [...s, ...done];
@@ -80,11 +109,9 @@ function sortByRankThenPriority(tasks) {
   return tasks
     .filter((t) => !t.completed)
     .sort((a, b) => {
-      // Ranked tasks first (lowest rank number first), unranked last
       if (a.rank != null && b.rank == null) return -1;
       if (a.rank == null && b.rank != null) return 1;
       if (a.rank != null && b.rank != null && a.rank !== b.rank) return a.rank - b.rank;
-      // Tie-break (or both unranked): priority H→M→L
       return (PORD[a.priority] ?? 9) - (PORD[b.priority] ?? 9);
     });
 }
@@ -132,12 +159,15 @@ function makeDefault() {
       { id: l2, title: "Work", sort: "manual" },
       { id: l3, title: "Personal", sort: "manual" },
     ],
+    stakeholders: [
+      { id: uid(), name: "Self", abbr: "ME" },
+    ],
     tasks: [
-      { id: uid(), listId: l1, text: "Review project proposal", priority: "H", rank: 1, today: "T", completed: false },
-      { id: uid(), listId: l1, text: "Send weekly update email", priority: "M", rank: 3, today: null, completed: false },
-      { id: uid(), listId: l2, text: "Fix critical bug in prod", priority: "H", rank: 2, today: "T", completed: false },
-      { id: uid(), listId: l2, text: "Write unit tests", priority: "L", rank: null, today: null, completed: false },
-      { id: uid(), listId: l3, text: "Book dentist appointment", priority: "M", rank: 4, today: null, completed: false },
+      { id: uid(), listId: l1, text: "Review project proposal", priority: "H", rank: 1, timeline: "T", stakeholder: "ME", completed: false },
+      { id: uid(), listId: l1, text: "Send weekly update email", priority: "M", rank: 3, timeline: "Q", stakeholder: null, completed: false },
+      { id: uid(), listId: l2, text: "Fix critical bug in prod", priority: "H", rank: 2, timeline: "T", stakeholder: null, completed: false },
+      { id: uid(), listId: l2, text: "Write unit tests", priority: "L", rank: null, timeline: "2", stakeholder: null, completed: false },
+      { id: uid(), listId: l3, text: "Book dentist appointment", priority: "M", rank: 4, timeline: null, stakeholder: null, completed: false },
     ],
   };
 }
@@ -295,23 +325,173 @@ function PriorityBtn({ priority, onChange }) {
   );
 }
 
-// ── TodayBtn ──────────────────────────────────────────────────────────────────
-// Toggles between "T" (planned for today) and blank.
-function TodayBtn({ today, onChange }) {
-  const on = today === "T";
+// ── TimelineBtn ───────────────────────────────────────────────────────────────
+// Cycles: (blank) -> Q (Quick) -> T (Today) -> 2 (Tomorrow) -> (blank)
+function TimelineBtn({ timeline, onChange }) {
+  const val = timeline === "Q" || timeline === "T" || timeline === "2" ? timeline : null;
+  const meta = val ? TIMELINE_META[val] : null;
+  const next = nextTimeline(val);
+  const nextLabel = next ? `${next} (${TIMELINE_META[next].label})` : "blank";
+
   return (
     <button
-      onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); onChange(on ? null : "T"); }}
-      title={on ? "Planned for today — click to clear" : "Click to plan for today"}
+      onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); onChange(next); }}
+      title={`Timeline: ${meta ? `${val} (${meta.label})` : "None"} — click for ${nextLabel}`}
       style={{
-        background: on ? "#f3e8fd" : "#f8f9fa",
-        color: on ? "#8e24aa" : "#bdbdbd",
-        border: `1.5px solid ${on ? "#ce93d8" : "#dadce0"}`,
+        background: meta ? meta.bg : "#f8f9fa",
+        color: meta ? meta.text : "#bdbdbd",
+        border: `1.5px solid ${meta ? meta.border : "#dadce0"}`,
         borderRadius: 4, fontWeight: 700, fontSize: 10, lineHeight: "14px",
         padding: "1px 5px", cursor: "pointer", flexShrink: 0, fontFamily: "inherit",
         minWidth: 22, textAlign: "center", userSelect: "none", WebkitTapHighlightColor: "transparent",
       }}
-    >{on ? "T" : "\u00A0"}</button>
+    >{val ?? "\u00A0"}</button>
+  );
+}
+
+// ── StakeholderField ──────────────────────────────────────────────────────────
+// Restricted strictly to 2-letter abbreviations defined in stakeholders list
+function StakeholderField({ value, stakeholders, onChange }) {
+  const [editing, setEditing] = useState(false);
+  const [input, setInput] = useState(value ?? "");
+  const containerRef = useRef();
+  const inputRef = useRef();
+
+  const validMap = new Map(stakeholders.map((s) => [s.abbr.toUpperCase(), s]));
+  const currentStakeholder = value ? validMap.get(value.toUpperCase()) : null;
+
+  useEffect(() => {
+    if (!editing) setInput(value ?? "");
+  }, [value, editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const handleOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        commit(input);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  });
+
+  const commit = (raw) => {
+    setEditing(false);
+    const cleaned = (raw ?? "").trim().toUpperCase();
+    if (!cleaned) {
+      onChange(null);
+      setInput("");
+      return;
+    }
+    if (validMap.has(cleaned)) {
+      onChange(cleaned);
+      setInput(cleaned);
+    } else {
+      // Reject anything not in the Stakeholders list
+      setInput(value ?? "");
+    }
+  };
+
+  const selectAbbr = (abbr) => {
+    setEditing(false);
+    onChange(abbr);
+    setInput(abbr ?? "");
+  };
+
+  const filtered = stakeholders.filter(
+    (s) =>
+      !input.trim() ||
+      s.abbr.toUpperCase().includes(input.trim().toUpperCase()) ||
+      s.name.toUpperCase().includes(input.trim().toUpperCase())
+  );
+
+  if (editing) {
+    return (
+      <div ref={containerRef} onClick={(e) => e.stopPropagation()} style={{ position: "relative", flexShrink: 0 }}>
+        <input
+          ref={inputRef}
+          value={input}
+          maxLength={2}
+          placeholder="—"
+          onChange={(e) => {
+            const up = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+            setInput(up);
+            if (up.length === 2 && validMap.has(up)) {
+              selectAbbr(up);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") { e.preventDefault(); commit(input); }
+            if (e.key === "Escape") { setEditing(false); setInput(value ?? ""); }
+          }}
+          style={{
+            width: 34, fontSize: 10, fontWeight: 700, textAlign: "center",
+            border: "1.5px solid #1a73e8", borderRadius: 4, padding: "1px 3px",
+            outline: "none", background: "#e8f0fe", color: "#1a73e8",
+            fontFamily: "inherit", textTransform: "uppercase",
+          }}
+          autoFocus
+        />
+        <div style={{
+          position: "absolute", top: "100%", right: 0, marginTop: 3,
+          background: "white", border: "1px solid #dadce0", borderRadius: 6,
+          boxShadow: "0 4px 12px rgba(0,0,0,0.14)", zIndex: 50, minWidth: 130,
+          maxHeight: 160, overflowY: "auto",
+        }}>
+          {value && (
+            <div
+              onMouseDown={(e) => { e.preventDefault(); selectAbbr(null); }}
+              style={{ padding: "5px 8px", fontSize: 11, color: "#c5221f", cursor: "pointer", borderBottom: "1px solid #f1f3f4" }}
+            >
+              Clear ({value})
+            </div>
+          )}
+          {filtered.length === 0 ? (
+            <div style={{ padding: "6px 8px", fontSize: 11, color: "#9aa0a6" }}>
+              {stakeholders.length === 0 ? "Add stakeholders in tab" : "No match"}
+            </div>
+          ) : (
+            filtered.map((s) => (
+              <div
+                key={s.id}
+                onMouseDown={(e) => { e.preventDefault(); selectAbbr(s.abbr.toUpperCase()); }}
+                style={{
+                  display: "flex", alignItems: "center", gap: 6, padding: "5px 8px",
+                  fontSize: 11, cursor: "pointer",
+                  background: value === s.abbr ? "#e8f0fe" : "white",
+                }}
+              >
+                <span style={{ fontWeight: 700, color: "#1a73e8", minWidth: 22 }}>{s.abbr}</span>
+                <span style={{ color: "#5f6368", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        setEditing(true);
+        setTimeout(() => inputRef.current?.select(), 30);
+      }}
+      title={currentStakeholder ? `Stakeholder: ${currentStakeholder.name} (${currentStakeholder.abbr})` : "Assign stakeholder"}
+      style={{
+        minWidth: 30, fontSize: 10, fontWeight: 700, lineHeight: "14px", textAlign: "center",
+        border: `1.5px solid ${currentStakeholder ? "#90caf9" : "#dadce0"}`,
+        borderRadius: 4, padding: "1px 4px",
+        background: currentStakeholder ? "#e3f2fd" : "#f8f9fa",
+        color: currentStakeholder ? "#1565c0" : "#9aa0a6",
+        cursor: "pointer", fontFamily: "inherit", flexShrink: 0,
+        WebkitTapHighlightColor: "transparent",
+      }}
+    >
+      {currentStakeholder ? currentStakeholder.abbr : "—"}
+    </button>
   );
 }
 
@@ -334,7 +514,7 @@ function RankField({ rank, onChange }) {
       onBlur={commit}
       onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { setEditing(false); setVal(rank ?? ""); } }}
       onClick={(e) => e.stopPropagation()}
-      style={{ width: 40, fontSize: 11, textAlign: "center", border: "1.5px solid #1a73e8", borderRadius: 4, padding: "1px 3px", outline: "none", background: "#e8f0fe", color: "#1a73e8", fontFamily: "inherit", flexShrink: 0 }}
+      style={{ width: 38, fontSize: 11, textAlign: "center", border: "1.5px solid #1a73e8", borderRadius: 4, padding: "1px 3px", outline: "none", background: "#e8f0fe", color: "#1a73e8", fontFamily: "inherit", flexShrink: 0 }}
       autoFocus />
   );
   return (
@@ -343,7 +523,7 @@ function RankField({ rank, onChange }) {
       onClick={(e) => { e.stopPropagation(); setEditing(true); setTimeout(() => inputRef.current?.select(), 40); }}
       title="Click to set rank"
       style={{
-        minWidth: 40, fontSize: 11, textAlign: "center",
+        minWidth: 36, fontSize: 11, textAlign: "center",
         border: `1.5px solid ${rank != null ? "#1a73e8" : "#dadce0"}`,
         borderRadius: 4, padding: "1px 4px",
         background: rank != null ? "#e8f0fe" : "#f8f9fa",
@@ -387,22 +567,23 @@ function InlineText({ value, onSave, multiline = false, textStyle = {}, placehol
 }
 
 // ── TaskRow ───────────────────────────────────────────────────────────────────
-function TaskRow({ task, onUpdate, onDelete, onComplete, onRank, onPriority, onToday, isDragging, onDragStart, onDragEnd, onDragOver, onDrop }) {
+function TaskRow({ task, stakeholders, onUpdate, onDelete, onComplete, onRank, onPriority, onTimeline, onStakeholder, isDragging, onDragStart, onDragEnd, onDragOver, onDrop }) {
   return (
     <div draggable
       onDragStart={(e) => { e.dataTransfer.setData("taskId", task.id); onDragStart(task.id); }}
       onDragEnd={onDragEnd}
       onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); onDragOver(task.id); }}
       onDrop={(e) => { e.preventDefault(); e.stopPropagation(); onDrop(task.id); }}
-      style={{ display: "flex", alignItems: "center", gap: 5, padding: "8px 10px", background: isDragging ? "#e8f0fe" : "white", borderBottom: "1px solid #f1f3f4", cursor: "grab", opacity: task.completed ? 0.65 : 1, minWidth: 0 }}>
+      style={{ display: "flex", alignItems: "center", gap: 4, padding: "8px 10px", background: isDragging ? "#e8f0fe" : "white", borderBottom: "1px solid #f1f3f4", cursor: "grab", opacity: task.completed ? 0.65 : 1, minWidth: 0 }}>
       <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
         onClick={(e) => e.stopPropagation()}
         style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
       <InlineText value={task.text} onSave={(t) => onUpdate(task.id, { text: t })} multiline={false}
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
+      <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
       <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
       <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
-      <TodayBtn today={task.today} onChange={(v) => onToday(task.id, v)} />
+      <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
       <button onClick={(e) => { e.stopPropagation(); onDelete(task.id); }}
         style={{ background: "none", border: "none", cursor: "pointer", color: "#bdbdbd", fontSize: 17, padding: "0 2px", lineHeight: 1, flexShrink: 0 }}
         title="Delete">×</button>
@@ -411,19 +592,30 @@ function TaskRow({ task, onUpdate, onDelete, onComplete, onRank, onPriority, onT
 }
 
 // ── NewTask ───────────────────────────────────────────────────────────────────
-function NewTask({ onAdd }) {
+function NewTask({ stakeholders, onAdd }) {
   const [text, setText] = useState("");
   const [priority, setPriority] = useState("M");
-  const [today, setToday] = useState(null);
-  const submit = () => { if (!text.trim()) return; onAdd(text.trim(), priority, today); setText(""); setPriority("M"); setToday(null); };
+  const [timeline, setTimeline] = useState(null);
+  const [stakeholder, setStakeholder] = useState(null);
+
+  const submit = () => {
+    if (!text.trim()) return;
+    onAdd(text.trim(), priority, timeline, stakeholder);
+    setText("");
+    setPriority("M");
+    setTimeline(null);
+    setStakeholder(null);
+  };
+
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 10px", borderTop: "1px solid #f1f3f4", background: "#fafafa", flexShrink: 0 }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "7px 10px", borderTop: "1px solid #f1f3f4", background: "#fafafa", flexShrink: 0 }}>
       <span style={{ color: "#9aa0a6", fontSize: 16, flexShrink: 0 }}>+</span>
       <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         placeholder="Add a task"
         style={{ flex: 1, border: "none", outline: "none", fontSize: 13, background: "transparent", fontFamily: "inherit", color: "#202124", minWidth: 0 }} />
+      <StakeholderField value={stakeholder} stakeholders={stakeholders} onChange={setStakeholder} />
       <PriorityBtn priority={priority} onChange={setPriority} />
-      <TodayBtn today={today} onChange={setToday} />
+      <TimelineBtn timeline={timeline} onChange={setTimeline} />
       <button onClick={submit}
         style={{ background: "#1a73e8", color: "white", border: "none", borderRadius: 4, fontSize: 12, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>Add</button>
     </div>
@@ -431,14 +623,14 @@ function NewTask({ onAdd }) {
 }
 
 // ── ListCard ──────────────────────────────────────────────────────────────────
-function ListCard({ list, tasks, onAddTask, onUpdateTask, onDeleteTask, onCompleteTask, onRank, onPriority, onToday, onDeleteList, onRenameList, onSortChange, onTaskDragStart, onTaskDragEnd, onTaskDragOver, onTaskDrop, onListDragStart, onListDragEnd, onListDragOver, onListDrop, isListDragging, draggingTaskId }) {
+function ListCard({ list, tasks, stakeholders, onAddTask, onUpdateTask, onDeleteTask, onCompleteTask, onRank, onPriority, onTimeline, onStakeholder, onDeleteList, onRenameList, onSortChange, onTaskDragStart, onTaskDragEnd, onTaskDragOver, onTaskDrop, onListDragStart, onListDragEnd, onListDragOver, onListDrop, isListDragging, draggingTaskId }) {
   const [completedOpen, setCompletedOpen] = useState(false);
   const sorted = sortActiveTasks(tasks, list.sort);
   const active = sorted.filter((t) => !t.completed);
   const done = sorted.filter((t) => t.completed);
   return (
     <div onDragOver={(e) => { e.preventDefault(); onListDragOver(list.id); }} onDrop={(e) => { e.preventDefault(); onListDrop(list.id); }}
-      style={{ width: 350, minWidth: 350, flexShrink: 0, background: "white", borderRadius: 8, border: `2px solid ${isListDragging ? "#1a73e8" : "#e0e0e0"}`, boxShadow: "0 1px 3px rgba(0,0,0,0.07)", display: "flex", flexDirection: "column", maxHeight: "calc(100vh - 80px)" }}>
+      style={{ width: 375, minWidth: 375, flexShrink: 0, background: "white", borderRadius: 8, border: `2px solid ${isListDragging ? "#1a73e8" : "#e0e0e0"}`, boxShadow: "0 1px 3px rgba(0,0,0,0.07)", display: "flex", flexDirection: "column", maxHeight: "calc(100vh - 80px)" }}>
       <div draggable
         onDragStart={(e) => { e.dataTransfer.setData("listId", list.id); onListDragStart(list.id); }}
         onDragEnd={onListDragEnd}
@@ -451,14 +643,16 @@ function ListCard({ list, tasks, onAddTask, onUpdateTask, onDeleteTask, onComple
           <option value="az">A→Z</option>
           <option value="priority">Priority</option>
           <option value="rank">Rank</option>
+          <option value="timeline">Timeline</option>
         </select>
         <button onClick={() => onDeleteList(list.id)} style={{ background: "none", border: "none", cursor: "pointer", color: "#bdbdbd", fontSize: 17, padding: "0 2px", lineHeight: 1, flexShrink: 0 }} title="Delete list">×</button>
       </div>
       <div style={{ flex: 1, overflowY: "auto" }}>
         {active.length === 0 && <div style={{ padding: "18px 10px", color: "#9aa0a6", fontSize: 13, textAlign: "center" }}>No tasks yet</div>}
         {active.map((t) => (
-          <TaskRow key={t.id} task={t} isDragging={draggingTaskId === t.id}
-            onUpdate={onUpdateTask} onDelete={onDeleteTask} onComplete={onCompleteTask} onRank={onRank} onPriority={onPriority} onToday={onToday}
+          <TaskRow key={t.id} task={t} stakeholders={stakeholders} isDragging={draggingTaskId === t.id}
+            onUpdate={onUpdateTask} onDelete={onDeleteTask} onComplete={onCompleteTask}
+            onRank={onRank} onPriority={onPriority} onTimeline={onTimeline} onStakeholder={onStakeholder}
             onDragStart={onTaskDragStart} onDragEnd={onTaskDragEnd}
             onDragOver={(overId) => onTaskDragOver(overId, list.id)}
             onDrop={(overId) => onTaskDrop(overId, list.id)} />
@@ -468,11 +662,12 @@ function ListCard({ list, tasks, onAddTask, onUpdateTask, onDeleteTask, onComple
             <button onClick={() => setCompletedOpen((o) => !o)}
               style={{ width: "100%", textAlign: "left", padding: "5px 10px", background: "#f8f9fa", border: "none", borderTop: "1px solid #f1f3f4", fontSize: 12, color: "#5f6368", cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", gap: 4 }}>
               <span style={{ display: "inline-block", transform: completedOpen ? "rotate(90deg)" : "none", transition: "transform .2s" }}>▶</span>
-              &nbsp;Completed ({done.length})
+               Completed ({done.length})
             </button>
             {completedOpen && done.map((t) => (
-              <TaskRow key={t.id} task={t} isDragging={false}
-                onUpdate={onUpdateTask} onDelete={onDeleteTask} onComplete={onCompleteTask} onRank={onRank} onPriority={onPriority} onToday={onToday}
+              <TaskRow key={t.id} task={t} stakeholders={stakeholders} isDragging={false}
+                onUpdate={onUpdateTask} onDelete={onDeleteTask} onComplete={onCompleteTask}
+                onRank={onRank} onPriority={onPriority} onTimeline={onTimeline} onStakeholder={onStakeholder}
                 onDragStart={onTaskDragStart} onDragEnd={onTaskDragEnd}
                 onDragOver={(overId) => onTaskDragOver(overId, list.id)}
                 onDrop={(overId) => onTaskDrop(overId, list.id)} />
@@ -480,29 +675,30 @@ function ListCard({ list, tasks, onAddTask, onUpdateTask, onDeleteTask, onComple
           </>
         )}
       </div>
-      <NewTask onAdd={(text, pri, today) => onAddTask(list.id, text, pri, today)} />
+      <NewTask stakeholders={stakeholders} onAdd={(text, pri, tl, st) => onAddTask(list.id, text, pri, tl, st)} />
     </div>
   );
 }
 
 // ── SummaryView ───────────────────────────────────────────────────────────────
-function SummaryView({ allTasks, onComplete, onRank, onPriority, onToday, onUpdateTask }) {
+function SummaryView({ allTasks, stakeholders, onComplete, onRank, onPriority, onTimeline, onStakeholder, onUpdateTask }) {
   const ranked = allTasks.filter((t) => t.rank != null && !t.completed).sort((a, b) => a.rank - b.rank);
   return (
-    <div style={{ padding: "20px 24px", maxWidth: 680 }}>
+    <div style={{ padding: "20px 24px", maxWidth: 720 }}>
       <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#202124" }}>⭐ Focus Summary</h2>
       <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>Ranked tasks — double-tap text to edit</p>
       {ranked.length === 0
         ? <div style={{ padding: 24, background: "white", borderRadius: 8, border: "1px solid #e0e0e0", color: "#9aa0a6", fontSize: 14, textAlign: "center" }}>No ranked tasks yet. Click — on any task to assign a rank.</div>
         : ranked.map((task) => (
-          <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+          <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
             <span style={{ fontSize: 12, color: "#1a73e8", fontWeight: 700, minWidth: 26, flexShrink: 0 }}>#{task.rank}</span>
             <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
               style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
             <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false} textStyle={{ color: "#202124" }} placeholder="Task" />
+            <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
             <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
             <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
-            <TodayBtn today={task.today} onChange={(v) => onToday(task.id, v)} />
+            <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
           </div>
         ))
       }
@@ -511,7 +707,7 @@ function SummaryView({ allTasks, onComplete, onRank, onPriority, onToday, onUpda
 }
 
 // ── PrioritySummaryView ───────────────────────────────────────────────────────
-function PrioritySummaryView({ allTasks, onComplete, onRank, onPriority, onToday, onUpdateTask }) {
+function PrioritySummaryView({ allTasks, stakeholders, onComplete, onRank, onPriority, onTimeline, onStakeholder, onUpdateTask }) {
   const sorted = sortByPriorityThenRank(allTasks);
   const PLABEL = {
     H: { label: "High Priority",   color: "#e65100", bg: "#fff3e0", border: "#ffb74d" },
@@ -520,7 +716,7 @@ function PrioritySummaryView({ allTasks, onComplete, onRank, onPriority, onToday
   };
   let lastPriority = null;
   return (
-    <div style={{ padding: "20px 24px", maxWidth: 680 }}>
+    <div style={{ padding: "20px 24px", maxWidth: 720 }}>
       <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#202124" }}>🎯 Priority Summary</h2>
       <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>All tasks by priority (H→M→L), then by rank — double-tap text to edit</p>
       {sorted.length === 0
@@ -536,13 +732,14 @@ function PrioritySummaryView({ allTasks, onComplete, onRank, onPriority, onToday
                     <span style={{ fontSize: 12, fontWeight: 700, color: pc.color, background: pc.bg, border: `1.5px solid ${pc.border}`, borderRadius: 4, padding: "2px 10px" }}>{pc.label}</span>
                   </div>
                 )}
-                <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
                   <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
                     style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
                   <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false} textStyle={{ color: "#202124" }} placeholder="Task" />
+                  <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
                   <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
                   <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
-                  <TodayBtn today={task.today} onChange={(v) => onToday(task.id, v)} />
+                  <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
                 </div>
               </div>
             );
@@ -552,32 +749,62 @@ function PrioritySummaryView({ allTasks, onComplete, onRank, onPriority, onToday
   );
 }
 
-// ── TodayView ─────────────────────────────────────────────────────────────────
-function TodayView({ allTasks, lists, onComplete, onRank, onPriority, onToday, onUpdateTask }) {
-  const todays = allTasks.filter(isToday);
-  const active = sortByRankThenPriority(todays);
-  const done = todays.filter((t) => t.completed);
+// ── TimelineView (formerly TodayView) ─────────────────────────────────────────
+function TimelineView({ allTasks, lists, stakeholders, onComplete, onRank, onPriority, onTimeline, onStakeholder, onUpdateTask }) {
+  const [filter, setFilter] = useState("T"); // "T" | "2" | "Q"
+
+  const filteredTasks = allTasks.filter((t) => getTaskTimeline(t) === filter);
+  const active = sortByRankThenPriority(filteredTasks);
+  const done = filteredTasks.filter((t) => t.completed);
   const listName = (id) => lists.find((l) => l.id === id)?.title ?? "";
 
+  const counts = {
+    T: allTasks.filter((t) => getTaskTimeline(t) === "T" && !t.completed).length,
+    "2": allTasks.filter((t) => getTaskTimeline(t) === "2" && !t.completed).length,
+    Q: allTasks.filter((t) => getTaskTimeline(t) === "Q" && !t.completed).length,
+  };
+
   const row = (task) => (
-    <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)", opacity: task.completed ? 0.65 : 1 }}>
+    <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)", opacity: task.completed ? 0.65 : 1 }}>
       <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
         style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
       <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false}
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
       <span style={{ fontSize: 11, color: "#9aa0a6", flexShrink: 0, maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{listName(task.listId)}</span>
+      <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
       <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
       <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
-      <TodayBtn today={task.today} onChange={(v) => onToday(task.id, v)} />
+      <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
     </div>
   );
 
   return (
-    <div style={{ padding: "20px 24px", maxWidth: 680 }}>
-      <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#202124" }}>📅 Today</h2>
-      <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>Tasks marked "T" — sorted by rank, then priority. Click T on a task to remove it from today.</p>
-      {todays.length === 0
-        ? <div style={{ padding: 24, background: "white", borderRadius: 8, border: "1px solid #e0e0e0", color: "#9aa0a6", fontSize: 14, textAlign: "center" }}>Nothing planned for today. Click the box next to the rank on any task to mark it "T".</div>
+    <div style={{ padding: "20px 24px", maxWidth: 720 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 4, flexWrap: "wrap" }}>
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: "#202124" }}>⏱️ Timeline</h2>
+        <select
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          style={{
+            fontSize: 13, fontWeight: 600, border: "1.5px solid #dadce0", borderRadius: 8,
+            padding: "5px 10px", background: "white", color: "#202124", cursor: "pointer",
+            fontFamily: "inherit", outline: "none",
+          }}
+        >
+          <option value="T">Today — T ({counts.T})</option>
+          <option value="2">Tomorrow — 2 ({counts["2"]})</option>
+          <option value="Q">Quick — Q ({counts.Q})</option>
+        </select>
+      </div>
+      <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>
+        Tasks marked "{filter}" ({TIMELINE_META[filter].label}) — sorted by rank, then priority.
+      </p>
+      {filteredTasks.length === 0
+        ? (
+          <div style={{ padding: 24, background: "white", borderRadius: 8, border: "1px solid #e0e0e0", color: "#9aa0a6", fontSize: 14, textAlign: "center" }}>
+            No tasks marked "{filter}". Click the timeline box next to rank on any task to cycle (blank → Q → T → 2).
+          </div>
+        )
         : (
           <>
             {active.map(row)}
@@ -590,6 +817,111 @@ function TodayView({ allTasks, lists, onComplete, onRank, onPriority, onToday, o
           </>
         )
       }
+    </div>
+  );
+}
+
+// ── StakeholdersView ──────────────────────────────────────────────────────────
+function StakeholdersView({ stakeholders, tasks, onAdd, onUpdate, onDelete }) {
+  const [name, setName] = useState("");
+  const [abbr, setAbbr] = useState("");
+  const [error, setError] = useState("");
+
+  const handleAdd = (e) => {
+    e.preventDefault();
+    setError("");
+    const cleanName = name.trim();
+    const cleanAbbr = abbr.trim().toUpperCase();
+    if (!cleanName) {
+      setError("Please enter a stakeholder name.");
+      return;
+    }
+    if (!/^[A-Z0-9]{2}$/.test(cleanAbbr)) {
+      setError("Abbreviation must be exactly 2 letters or digits (e.g., JD).");
+      return;
+    }
+    if (stakeholders.some((s) => s.abbr.toUpperCase() === cleanAbbr)) {
+      setError(`Abbreviation "${cleanAbbr}" is already in use.`);
+      return;
+    }
+    onAdd(cleanName, cleanAbbr);
+    setName("");
+    setAbbr("");
+  };
+
+  return (
+    <div style={{ padding: "20px 24px", maxWidth: 620 }}>
+      <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#202124" }}>👥 Stakeholders</h2>
+      <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>
+        Manage stakeholders and their 2-letter abbreviations. Only these abbreviations can be assigned to tasks.
+      </p>
+
+      {/* Add form */}
+      <form onSubmit={handleAdd} style={{ display: "flex", gap: 8, marginBottom: 14, background: "white", padding: 12, borderRadius: 8, border: "1px solid #e0e0e0", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Stakeholder name (e.g., John Doe)"
+          style={{ flex: 1, padding: "7px 10px", border: "1.5px solid #dadce0", borderRadius: 6, fontSize: 13, outline: "none", fontFamily: "inherit", minWidth: 0 }}
+        />
+        <input
+          value={abbr}
+          maxLength={2}
+          onChange={(e) => setAbbr(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+          placeholder="2-ltr (JD)"
+          style={{ width: 84, padding: "7px 8px", border: "1.5px solid #dadce0", borderRadius: 6, fontSize: 13, fontWeight: 700, textAlign: "center", outline: "none", fontFamily: "inherit", textTransform: "uppercase" }}
+        />
+        <button
+          type="submit"
+          style={{ background: "#1a73e8", color: "white", border: "none", borderRadius: 6, padding: "7px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}
+        >
+          Add
+        </button>
+      </form>
+
+      {error && (
+        <div style={{ background: "#fce8e6", color: "#c5221f", borderRadius: 6, padding: "8px 12px", fontSize: 12, marginBottom: 14 }}>
+          {error}
+        </div>
+      )}
+
+      {/* Stakeholder list */}
+      {stakeholders.length === 0 ? (
+        <div style={{ padding: 24, background: "white", borderRadius: 8, border: "1px solid #e0e0e0", color: "#9aa0a6", fontSize: 14, textAlign: "center" }}>
+          No stakeholders added yet.
+        </div>
+      ) : (
+        stakeholders.map((s) => {
+          const assignedCount = tasks.filter((t) => t.stakeholder === s.abbr && !t.completed).length;
+          return (
+            <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+              <span style={{
+                minWidth: 34, textAlign: "center", fontSize: 11, fontWeight: 700,
+                background: "#e3f2fd", color: "#1565c0", border: "1.5px solid #90caf9",
+                borderRadius: 4, padding: "2px 6px", flexShrink: 0,
+              }}>
+                {s.abbr}
+              </span>
+              <InlineText
+                value={s.name}
+                onSave={(newName) => onUpdate(s.id, { name: newName })}
+                textStyle={{ fontWeight: 500, color: "#202124" }}
+                placeholder="Stakeholder name"
+              />
+              <span style={{ fontSize: 11, color: "#9aa0a6", flexShrink: 0 }}>
+                {assignedCount} active {assignedCount === 1 ? "task" : "tasks"}
+              </span>
+              <button
+                onClick={() => onDelete(s.id)}
+                title="Delete stakeholder (clears from tasks)"
+                style={{ background: "none", border: "none", cursor: "pointer", color: "#bdbdbd", fontSize: 17, padding: "0 4px", lineHeight: 1, flexShrink: 0 }}
+              >
+                ×
+              </button>
+            </div>
+          );
+        })
+      )}
     </div>
   );
 }
@@ -656,6 +988,7 @@ function TaskApp({ user }) {
   const lists = data.lists ?? [];
   const tasks = data.tasks ?? [];
   const listOrder = data.listOrder ?? [];
+  const stakeholders = data.stakeholders ?? [];
   const orderedLists = listOrder.map((id) => lists.find((l) => l.id === id)).filter(Boolean);
 
   const addList = () => { const id = uid(); update((d) => ({ ...d, lists: [...(d.lists ?? []), { id, title: "New List", sort: "manual" }], listOrder: [...(d.listOrder ?? []), id] })); setActiveView(id); };
@@ -670,7 +1003,12 @@ function TaskApp({ user }) {
   };
   const renameList = (listId, title) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, title } : l) }));
   const sortList = (listId, sort) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, sort } : l) }));
-  const addTask = (listId, text, priority, today = null) => update((d) => ({ ...d, tasks: [...(d.tasks ?? []), { id: uid(), listId, text, priority, rank: null, today: today ?? null, completed: false }] }));
+
+  const addTask = (listId, text, priority, timeline = null, stakeholder = null) =>
+    update((d) => ({
+      ...d,
+      tasks: [...(d.tasks ?? []), { id: uid(), listId, text, priority, rank: null, timeline: timeline ?? null, stakeholder: stakeholder ?? null, completed: false }],
+    }));
   const updateTask = (taskId, patch) => update((d) => ({ ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, ...patch } : t) }));
   const deleteTask = (taskId) => update((d) => ({ ...d, tasks: clearAndCompactRank(d.tasks, taskId).filter((t) => t.id !== taskId) }));
   const completeTask = (taskId) => update((d) => {
@@ -684,7 +1022,44 @@ function TaskApp({ user }) {
   });
   const changeRank = (taskId, r) => update((d) => ({ ...d, tasks: applySmartRank(d.tasks, taskId, r) }));
   const changePriority = (taskId, p) => update((d) => ({ ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, priority: p } : t) }));
-  const changeToday = (taskId, v) => update((d) => ({ ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, today: v === "T" ? "T" : null } : t) }));
+  const changeTimeline = (taskId, v) =>
+    update((d) => ({
+      ...d,
+      tasks: d.tasks.map((t) =>
+        t.id === taskId
+          ? { ...t, timeline: v === "Q" || v === "T" || v === "2" ? v : null, today: null }
+          : t
+      ),
+    }));
+  const changeStakeholder = (taskId, s) =>
+    update((d) => ({
+      ...d,
+      tasks: d.tasks.map((t) => (t.id === taskId ? { ...t, stakeholder: s ?? null } : t)),
+    }));
+
+  // Stakeholder CRUD
+  const addStakeholder = (name, abbr) =>
+    update((d) => ({
+      ...d,
+      stakeholders: [...(d.stakeholders ?? []), { id: uid(), name, abbr: abbr.toUpperCase() }],
+    }));
+  const updateStakeholder = (id, patch) =>
+    update((d) => ({
+      ...d,
+      stakeholders: (d.stakeholders ?? []).map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
+  const deleteStakeholder = (id) =>
+    update((d) => {
+      const target = (d.stakeholders ?? []).find((s) => s.id === id);
+      const removedAbbr = target?.abbr?.toUpperCase();
+      return {
+        ...d,
+        stakeholders: (d.stakeholders ?? []).filter((s) => s.id !== id),
+        tasks: (d.tasks ?? []).map((t) =>
+          t.stakeholder?.toUpperCase() === removedAbbr ? { ...t, stakeholder: null } : t
+        ),
+      };
+    });
 
   const onTaskDragStart = (taskId) => { taskDragRef.current = { taskId }; setDraggingTaskId(taskId); };
   const onTaskDragEnd = () => { setDraggingTaskId(null); taskDragRef.current = {}; };
@@ -721,12 +1096,13 @@ function TaskApp({ user }) {
     onListDragEnd();
   };
 
-  const todayCount = tasks.filter((t) => isToday(t) && !t.completed).length;
+  const timelineCount = tasks.filter((t) => getTaskTimeline(t) !== null && !t.completed).length;
 
   const visibleLists = activeView === "__all__" ? orderedLists : orderedLists.filter((l) => l.id === activeView);
   const sharedProps = {
+    stakeholders,
     onUpdateTask: updateTask, onDeleteTask: deleteTask, onCompleteTask: completeTask,
-    onRank: changeRank, onPriority: changePriority, onToday: changeToday,
+    onRank: changeRank, onPriority: changePriority, onTimeline: changeTimeline, onStakeholder: changeStakeholder,
     onTaskDragStart, onTaskDragEnd, onTaskDragOver, onTaskDrop,
     onListDragStart, onListDragEnd, onListDragOver, onListDrop, draggingTaskId,
   };
@@ -742,10 +1118,11 @@ function TaskApp({ user }) {
           <SyncDot status={syncStatus} />
         </div>
         <nav style={{ flex: 1, overflowY: "auto", padding: "0 8px", minWidth: 220 }}>
-          <NavItem label="📅 Today" count={todayCount} active={activeView === "__today__"} onClick={() => setActiveView("__today__")} />
+          <NavItem label="⏱️ Timeline" count={timelineCount} active={activeView === "__timeline__"} onClick={() => setActiveView("__timeline__")} />
           <NavItem label="⭐ Focus Summary" active={activeView === "__summary__"} onClick={() => setActiveView("__summary__")} />
           <NavItem label="🎯 Priority Summary" active={activeView === "__priority__"} onClick={() => setActiveView("__priority__")} />
           <NavItem label="⊞ Board View" active={activeView === "__all__"} onClick={() => setActiveView("__all__")} />
+          <NavItem label="👥 Stakeholders" count={stakeholders.length} active={activeView === "__stakeholders__"} onClick={() => setActiveView("__stakeholders__")} />
           <div style={{ borderTop: "1px solid #f1f3f4", margin: "6px 0" }} />
           <div style={{ fontSize: 11, color: "#9aa0a6", padding: "0 12px 4px", textTransform: "uppercase", letterSpacing: "0.06em" }}>My Lists</div>
           {orderedLists.map((list) => (
@@ -773,10 +1150,11 @@ function TaskApp({ user }) {
             <span style={{ display: "block", width: 18, height: 2, background: "#5f6368", borderRadius: 2 }} />
           </button>
           <span style={{ fontSize: 15, fontWeight: 600, color: "#202124", flex: 1 }}>
-            {activeView === "__today__" ? "📅 Today"
+            {activeView === "__timeline__" ? "⏱️ Timeline"
               : activeView === "__summary__" ? "⭐ Focus Summary"
               : activeView === "__priority__" ? "🎯 Priority Summary"
               : activeView === "__all__" ? "⊞ Board View"
+              : activeView === "__stakeholders__" ? "👥 Stakeholders"
               : orderedLists.find((l) => l.id === activeView)?.title ?? "Tasks"}
           </span>
           {!sidebarOpen && <SyncDot status={syncStatus} />}
@@ -791,17 +1169,36 @@ function TaskApp({ user }) {
         </div>
 
         <main style={{ flex: 1, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-          {activeView === "__today__" ? (
+          {activeView === "__timeline__" ? (
             <div style={{ flex: 1, overflowY: "auto" }}>
-              <TodayView allTasks={tasks} lists={lists} onComplete={completeTask} onRank={changeRank} onPriority={changePriority} onToday={changeToday} onUpdateTask={updateTask} />
+              <TimelineView
+                allTasks={tasks} lists={lists} stakeholders={stakeholders}
+                onComplete={completeTask} onRank={changeRank} onPriority={changePriority}
+                onTimeline={changeTimeline} onStakeholder={changeStakeholder} onUpdateTask={updateTask}
+              />
             </div>
           ) : activeView === "__summary__" ? (
             <div style={{ flex: 1, overflowY: "auto" }}>
-              <SummaryView allTasks={tasks} onComplete={completeTask} onRank={changeRank} onPriority={changePriority} onToday={changeToday} onUpdateTask={updateTask} />
+              <SummaryView
+                allTasks={tasks} stakeholders={stakeholders}
+                onComplete={completeTask} onRank={changeRank} onPriority={changePriority}
+                onTimeline={changeTimeline} onStakeholder={changeStakeholder} onUpdateTask={updateTask}
+              />
             </div>
           ) : activeView === "__priority__" ? (
             <div style={{ flex: 1, overflowY: "auto" }}>
-              <PrioritySummaryView allTasks={tasks} onComplete={completeTask} onRank={changeRank} onPriority={changePriority} onToday={changeToday} onUpdateTask={updateTask} />
+              <PrioritySummaryView
+                allTasks={tasks} stakeholders={stakeholders}
+                onComplete={completeTask} onRank={changeRank} onPriority={changePriority}
+                onTimeline={changeTimeline} onStakeholder={changeStakeholder} onUpdateTask={updateTask}
+              />
+            </div>
+          ) : activeView === "__stakeholders__" ? (
+            <div style={{ flex: 1, overflowY: "auto" }}>
+              <StakeholdersView
+                stakeholders={stakeholders} tasks={tasks}
+                onAdd={addStakeholder} onUpdate={updateStakeholder} onDelete={deleteStakeholder}
+              />
             </div>
           ) : (
             <div style={{ flex: 1, overflowX: "auto", overflowY: "hidden", padding: 16, display: "flex", gap: 14, alignItems: "flex-start" }}>
