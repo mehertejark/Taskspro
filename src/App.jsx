@@ -32,12 +32,6 @@ async function saveData(data) {
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 const uid = () => Math.random().toString(36).slice(2, 10);
-const PRIORITY_NEXT = { H: "M", M: "L", L: "H" };
-const PRIORITY_COLOR = {
-  H: { bg: "#fff3e0", text: "#e65100", border: "#ffb74d" },
-  M: { bg: "#fffde7", text: "#b8860b", border: "#ffe082" },
-  L: { bg: "#e8f5e9", text: "#2e7d32", border: "#a5d6a7" },
-};
 
 // Timeline cycle: (blank) -> Q -> T -> 2 -> (blank)
 const TIMELINE_VALUES = [null, "Q", "T", "2"];
@@ -60,60 +54,32 @@ function nextTimeline(curr) {
   return TIMELINE_VALUES[(idx + 1) % TIMELINE_VALUES.length];
 }
 
+function compareRank(a, b) {
+  if (a.rank == null && b.rank == null) return 0;
+  if (a.rank == null) return 1;
+  if (b.rank == null) return -1;
+  return a.rank - b.rank;
+}
+
 function sortActiveTasks(tasks, sort) {
   const active = tasks.filter((t) => !t.completed);
   const done = tasks.filter((t) => t.completed);
   let s = [...active];
   if (sort === "az") s.sort((a, b) => a.text.localeCompare(b.text));
-  else if (sort === "priority") {
-    const o = { H: 0, M: 1, L: 2 };
-    s.sort((a, b) => (o[a.priority] ?? 9) - (o[b.priority] ?? 9));
-  } else if (sort === "rank") {
-    s.sort((a, b) => {
-      if (a.rank == null && b.rank == null) return 0;
-      if (a.rank == null) return 1;
-      if (b.rank == null) return -1;
-      return a.rank - b.rank;
-    });
-  } else if (sort === "timeline") {
-    const PORD = { H: 0, M: 1, L: 2 };
+  else if (sort === "rank") s.sort(compareRank);
+  else if (sort === "timeline") {
     s.sort((a, b) => {
       const ta = TIMELINE_ORDER[getTaskTimeline(a)] ?? 9;
       const tb = TIMELINE_ORDER[getTaskTimeline(b)] ?? 9;
       if (ta !== tb) return ta - tb;
-      if (a.rank != null && b.rank == null) return -1;
-      if (a.rank == null && b.rank != null) return 1;
-      if (a.rank != null && b.rank != null && a.rank !== b.rank) return a.rank - b.rank;
-      return (PORD[a.priority] ?? 9) - (PORD[b.priority] ?? 9);
+      return compareRank(a, b);
     });
   }
   return [...s, ...done];
 }
 
-function sortByPriorityThenRank(tasks) {
-  const PORD = { H: 0, M: 1, L: 2 };
-  return tasks
-    .filter((t) => !t.completed)
-    .sort((a, b) => {
-      const pd = (PORD[a.priority] ?? 9) - (PORD[b.priority] ?? 9);
-      if (pd !== 0) return pd;
-      if (a.rank == null && b.rank == null) return 0;
-      if (a.rank == null) return 1;
-      if (b.rank == null) return -1;
-      return a.rank - b.rank;
-    });
-}
-
-function sortByRankThenPriority(tasks) {
-  const PORD = { H: 0, M: 1, L: 2 };
-  return tasks
-    .filter((t) => !t.completed)
-    .sort((a, b) => {
-      if (a.rank != null && b.rank == null) return -1;
-      if (a.rank == null && b.rank != null) return 1;
-      if (a.rank != null && b.rank != null && a.rank !== b.rank) return a.rank - b.rank;
-      return (PORD[a.priority] ?? 9) - (PORD[b.priority] ?? 9);
-    });
+function sortByRank(tasks) {
+  return tasks.filter((t) => !t.completed).sort(compareRank);
 }
 
 function applySmartRank(allTasks, taskId, newRank) {
@@ -163,11 +129,11 @@ function makeDefault() {
       { id: uid(), name: "Self", abbr: "ME" },
     ],
     tasks: [
-      { id: uid(), listId: l1, text: "Review project proposal", priority: "H", rank: 1, timeline: "T", stakeholder: "ME", completed: false },
-      { id: uid(), listId: l1, text: "Send weekly update email", priority: "M", rank: 3, timeline: "Q", stakeholder: null, completed: false },
-      { id: uid(), listId: l2, text: "Fix critical bug in prod", priority: "H", rank: 2, timeline: "T", stakeholder: null, completed: false },
-      { id: uid(), listId: l2, text: "Write unit tests", priority: "L", rank: null, timeline: "2", stakeholder: null, completed: false },
-      { id: uid(), listId: l3, text: "Book dentist appointment", priority: "M", rank: 4, timeline: null, stakeholder: null, completed: false },
+      { id: uid(), listId: l1, text: "Review project proposal", rank: 1, timeline: "T", stakeholder: "ME", completed: false },
+      { id: uid(), listId: l1, text: "Send weekly update email", rank: 3, timeline: "Q", stakeholder: null, completed: false },
+      { id: uid(), listId: l2, text: "Fix critical bug in prod", rank: 2, timeline: "T", stakeholder: null, completed: false },
+      { id: uid(), listId: l2, text: "Write unit tests", rank: null, timeline: "2", stakeholder: null, completed: false },
+      { id: uid(), listId: l3, text: "Book dentist appointment", rank: 4, timeline: null, stakeholder: null, completed: false },
     ],
   };
 }
@@ -308,23 +274,6 @@ function SyncDot({ status }) {
   );
 }
 
-// ── PriorityBtn ───────────────────────────────────────────────────────────────
-function PriorityBtn({ priority, onChange }) {
-  const c = PRIORITY_COLOR[priority] ?? PRIORITY_COLOR.M;
-  return (
-    <button
-      onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); onChange(PRIORITY_NEXT[priority] ?? "H"); }}
-      title="Click to cycle priority"
-      style={{
-        background: c.bg, color: c.text, border: `1.5px solid ${c.border}`,
-        borderRadius: 4, fontWeight: 700, fontSize: 10, lineHeight: "14px",
-        padding: "1px 5px", cursor: "pointer", flexShrink: 0, fontFamily: "inherit",
-        minWidth: 22, textAlign: "center", userSelect: "none", WebkitTapHighlightColor: "transparent",
-      }}
-    >{priority ?? "M"}</button>
-  );
-}
-
 // ── TimelineBtn ───────────────────────────────────────────────────────────────
 // Cycles: (blank) -> Q (Quick) -> T (Today) -> 2 (Tomorrow) -> (blank)
 function TimelineBtn({ timeline, onChange }) {
@@ -387,7 +336,6 @@ function StakeholderField({ value, stakeholders, onChange }) {
       onChange(cleaned);
       setInput(cleaned);
     } else {
-      // Reject anything not in the Stakeholders list
       setInput(value ?? "");
     }
   };
@@ -567,7 +515,7 @@ function InlineText({ value, onSave, multiline = false, textStyle = {}, placehol
 }
 
 // ── TaskRow ───────────────────────────────────────────────────────────────────
-function TaskRow({ task, stakeholders, onUpdate, onDelete, onComplete, onRank, onPriority, onTimeline, onStakeholder, isDragging, onDragStart, onDragEnd, onDragOver, onDrop }) {
+function TaskRow({ task, stakeholders, onUpdate, onDelete, onComplete, onRank, onTimeline, onStakeholder, isDragging, onDragStart, onDragEnd, onDragOver, onDrop }) {
   return (
     <div draggable
       onDragStart={(e) => { e.dataTransfer.setData("taskId", task.id); onDragStart(task.id); }}
@@ -581,7 +529,6 @@ function TaskRow({ task, stakeholders, onUpdate, onDelete, onComplete, onRank, o
       <InlineText value={task.text} onSave={(t) => onUpdate(task.id, { text: t })} multiline={false}
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
       <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-      <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
       <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
       <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
       <button onClick={(e) => { e.stopPropagation(); onDelete(task.id); }}
@@ -594,15 +541,13 @@ function TaskRow({ task, stakeholders, onUpdate, onDelete, onComplete, onRank, o
 // ── NewTask ───────────────────────────────────────────────────────────────────
 function NewTask({ stakeholders, onAdd }) {
   const [text, setText] = useState("");
-  const [priority, setPriority] = useState("M");
   const [timeline, setTimeline] = useState(null);
   const [stakeholder, setStakeholder] = useState(null);
 
   const submit = () => {
     if (!text.trim()) return;
-    onAdd(text.trim(), priority, timeline, stakeholder);
+    onAdd(text.trim(), timeline, stakeholder);
     setText("");
-    setPriority("M");
     setTimeline(null);
     setStakeholder(null);
   };
@@ -614,7 +559,6 @@ function NewTask({ stakeholders, onAdd }) {
         placeholder="Add a task"
         style={{ flex: 1, border: "none", outline: "none", fontSize: 13, background: "transparent", fontFamily: "inherit", color: "#202124", minWidth: 0 }} />
       <StakeholderField value={stakeholder} stakeholders={stakeholders} onChange={setStakeholder} />
-      <PriorityBtn priority={priority} onChange={setPriority} />
       <TimelineBtn timeline={timeline} onChange={setTimeline} />
       <button onClick={submit}
         style={{ background: "#1a73e8", color: "white", border: "none", borderRadius: 4, fontSize: 12, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>Add</button>
@@ -623,25 +567,24 @@ function NewTask({ stakeholders, onAdd }) {
 }
 
 // ── ListCard ──────────────────────────────────────────────────────────────────
-function ListCard({ list, tasks, stakeholders, onAddTask, onUpdateTask, onDeleteTask, onCompleteTask, onRank, onPriority, onTimeline, onStakeholder, onDeleteList, onRenameList, onSortChange, onTaskDragStart, onTaskDragEnd, onTaskDragOver, onTaskDrop, onListDragStart, onListDragEnd, onListDragOver, onListDrop, isListDragging, draggingTaskId }) {
+function ListCard({ list, tasks, stakeholders, onAddTask, onUpdateTask, onDeleteTask, onCompleteTask, onRank, onTimeline, onStakeholder, onDeleteList, onRenameList, onSortChange, onTaskDragStart, onTaskDragEnd, onTaskDragOver, onTaskDrop, onListDragStart, onListDragEnd, onListDragOver, onListDrop, isListDragging, draggingTaskId }) {
   const [completedOpen, setCompletedOpen] = useState(false);
   const sorted = sortActiveTasks(tasks, list.sort);
   const active = sorted.filter((t) => !t.completed);
   const done = sorted.filter((t) => t.completed);
   return (
     <div onDragOver={(e) => { e.preventDefault(); onListDragOver(list.id); }} onDrop={(e) => { e.preventDefault(); onListDrop(list.id); }}
-      style={{ width: 375, minWidth: 375, flexShrink: 0, background: "white", borderRadius: 8, border: `2px solid ${isListDragging ? "#1a73e8" : "#e0e0e0"}`, boxShadow: "0 1px 3px rgba(0,0,0,0.07)", display: "flex", flexDirection: "column", maxHeight: "calc(100vh - 80px)" }}>
+      style={{ width: 355, minWidth: 355, flexShrink: 0, background: "white", borderRadius: 8, border: `2px solid ${isListDragging ? "#1a73e8" : "#e0e0e0"}`, boxShadow: "0 1px 3px rgba(0,0,0,0.07)", display: "flex", flexDirection: "column", maxHeight: "calc(100vh - 80px)" }}>
       <div draggable
         onDragStart={(e) => { e.dataTransfer.setData("listId", list.id); onListDragStart(list.id); }}
         onDragEnd={onListDragEnd}
         style={{ display: "flex", alignItems: "center", gap: 6, padding: "9px 10px", borderBottom: "1px solid #f1f3f4", background: "#f8f9fa", cursor: "grab", flexShrink: 0, borderRadius: "6px 6px 0 0" }}>
         <span style={{ color: "#bdbdbd", fontSize: 12, flexShrink: 0 }}>⠿</span>
         <InlineText value={list.title} onSave={(t) => onRenameList(list.id, t)} textStyle={{ fontWeight: 600, color: "#202124" }} placeholder="List name" />
-        <select value={list.sort} onChange={(e) => onSortChange(list.id, e.target.value)} onClick={(e) => e.stopPropagation()}
+        <select value={list.sort === "priority" ? "manual" : list.sort} onChange={(e) => onSortChange(list.id, e.target.value)} onClick={(e) => e.stopPropagation()}
           style={{ fontSize: 11, border: "1px solid #dadce0", borderRadius: 4, padding: "2px 3px", background: "white", color: "#5f6368", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 }}>
           <option value="manual">Manual</option>
           <option value="az">A→Z</option>
-          <option value="priority">Priority</option>
           <option value="rank">Rank</option>
           <option value="timeline">Timeline</option>
         </select>
@@ -652,7 +595,7 @@ function ListCard({ list, tasks, stakeholders, onAddTask, onUpdateTask, onDelete
         {active.map((t) => (
           <TaskRow key={t.id} task={t} stakeholders={stakeholders} isDragging={draggingTaskId === t.id}
             onUpdate={onUpdateTask} onDelete={onDeleteTask} onComplete={onCompleteTask}
-            onRank={onRank} onPriority={onPriority} onTimeline={onTimeline} onStakeholder={onStakeholder}
+            onRank={onRank} onTimeline={onTimeline} onStakeholder={onStakeholder}
             onDragStart={onTaskDragStart} onDragEnd={onTaskDragEnd}
             onDragOver={(overId) => onTaskDragOver(overId, list.id)}
             onDrop={(overId) => onTaskDrop(overId, list.id)} />
@@ -667,7 +610,7 @@ function ListCard({ list, tasks, stakeholders, onAddTask, onUpdateTask, onDelete
             {completedOpen && done.map((t) => (
               <TaskRow key={t.id} task={t} stakeholders={stakeholders} isDragging={false}
                 onUpdate={onUpdateTask} onDelete={onDeleteTask} onComplete={onCompleteTask}
-                onRank={onRank} onPriority={onPriority} onTimeline={onTimeline} onStakeholder={onStakeholder}
+                onRank={onRank} onTimeline={onTimeline} onStakeholder={onStakeholder}
                 onDragStart={onTaskDragStart} onDragEnd={onTaskDragEnd}
                 onDragOver={(overId) => onTaskDragOver(overId, list.id)}
                 onDrop={(overId) => onTaskDrop(overId, list.id)} />
@@ -675,16 +618,16 @@ function ListCard({ list, tasks, stakeholders, onAddTask, onUpdateTask, onDelete
           </>
         )}
       </div>
-      <NewTask stakeholders={stakeholders} onAdd={(text, pri, tl, st) => onAddTask(list.id, text, pri, tl, st)} />
+      <NewTask stakeholders={stakeholders} onAdd={(text, tl, st) => onAddTask(list.id, text, tl, st)} />
     </div>
   );
 }
 
 // ── SummaryView ───────────────────────────────────────────────────────────────
-function SummaryView({ allTasks, stakeholders, onComplete, onRank, onPriority, onTimeline, onStakeholder, onUpdateTask }) {
+function SummaryView({ allTasks, stakeholders, onComplete, onRank, onTimeline, onStakeholder, onUpdateTask }) {
   const ranked = allTasks.filter((t) => t.rank != null && !t.completed).sort((a, b) => a.rank - b.rank);
   return (
-    <div style={{ padding: "20px 24px", maxWidth: 720 }}>
+    <div style={{ padding: "20px 24px", maxWidth: 680 }}>
       <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#202124" }}>⭐ Focus Summary</h2>
       <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>Ranked tasks — double-tap text to edit</p>
       {ranked.length === 0
@@ -696,7 +639,6 @@ function SummaryView({ allTasks, stakeholders, onComplete, onRank, onPriority, o
               style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
             <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false} textStyle={{ color: "#202124" }} placeholder="Task" />
             <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-            <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
             <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
             <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
           </div>
@@ -706,55 +648,12 @@ function SummaryView({ allTasks, stakeholders, onComplete, onRank, onPriority, o
   );
 }
 
-// ── PrioritySummaryView ───────────────────────────────────────────────────────
-function PrioritySummaryView({ allTasks, stakeholders, onComplete, onRank, onPriority, onTimeline, onStakeholder, onUpdateTask }) {
-  const sorted = sortByPriorityThenRank(allTasks);
-  const PLABEL = {
-    H: { label: "High Priority",   color: "#e65100", bg: "#fff3e0", border: "#ffb74d" },
-    M: { label: "Medium Priority", color: "#b8860b", bg: "#fffde7", border: "#ffe082" },
-    L: { label: "Low Priority",    color: "#2e7d32", bg: "#e8f5e9", border: "#a5d6a7" },
-  };
-  let lastPriority = null;
-  return (
-    <div style={{ padding: "20px 24px", maxWidth: 720 }}>
-      <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#202124" }}>🎯 Priority Summary</h2>
-      <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>All tasks by priority (H→M→L), then by rank — double-tap text to edit</p>
-      {sorted.length === 0
-        ? <div style={{ padding: 24, background: "white", borderRadius: 8, border: "1px solid #e0e0e0", color: "#9aa0a6", fontSize: 14, textAlign: "center" }}>No active tasks yet.</div>
-        : sorted.map((task) => {
-            const showHeader = task.priority !== lastPriority;
-            lastPriority = task.priority;
-            const pc = PLABEL[task.priority] ?? PLABEL.M;
-            return (
-              <div key={task.id}>
-                {showHeader && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "16px 0 8px", paddingBottom: 5, borderBottom: `2px solid ${pc.border}` }}>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: pc.color, background: pc.bg, border: `1.5px solid ${pc.border}`, borderRadius: 4, padding: "2px 10px" }}>{pc.label}</span>
-                  </div>
-                )}
-                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
-                  <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
-                    style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
-                  <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false} textStyle={{ color: "#202124" }} placeholder="Task" />
-                  <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-                  <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
-                  <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
-                  <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
-                </div>
-              </div>
-            );
-          })
-      }
-    </div>
-  );
-}
-
 // ── TimelineView (formerly TodayView) ─────────────────────────────────────────
-function TimelineView({ allTasks, lists, stakeholders, onComplete, onRank, onPriority, onTimeline, onStakeholder, onUpdateTask }) {
+function TimelineView({ allTasks, lists, stakeholders, onComplete, onRank, onTimeline, onStakeholder, onUpdateTask }) {
   const [filter, setFilter] = useState("T"); // "T" | "2" | "Q"
 
   const filteredTasks = allTasks.filter((t) => getTaskTimeline(t) === filter);
-  const active = sortByRankThenPriority(filteredTasks);
+  const active = sortByRank(filteredTasks);
   const done = filteredTasks.filter((t) => t.completed);
   const listName = (id) => lists.find((l) => l.id === id)?.title ?? "";
 
@@ -772,14 +671,13 @@ function TimelineView({ allTasks, lists, stakeholders, onComplete, onRank, onPri
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
       <span style={{ fontSize: 11, color: "#9aa0a6", flexShrink: 0, maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{listName(task.listId)}</span>
       <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-      <PriorityBtn priority={task.priority} onChange={(p) => onPriority(task.id, p)} />
       <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
       <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
     </div>
   );
 
   return (
-    <div style={{ padding: "20px 24px", maxWidth: 720 }}>
+    <div style={{ padding: "20px 24px", maxWidth: 680 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 4, flexWrap: "wrap" }}>
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: "#202124" }}>⏱️ Timeline</h2>
         <select
@@ -797,7 +695,7 @@ function TimelineView({ allTasks, lists, stakeholders, onComplete, onRank, onPri
         </select>
       </div>
       <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>
-        Tasks marked "{filter}" ({TIMELINE_META[filter].label}) — sorted by rank, then priority.
+        Tasks marked "{filter}" ({TIMELINE_META[filter].label}) — sorted by rank.
       </p>
       {filteredTasks.length === 0
         ? (
@@ -1004,10 +902,10 @@ function TaskApp({ user }) {
   const renameList = (listId, title) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, title } : l) }));
   const sortList = (listId, sort) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, sort } : l) }));
 
-  const addTask = (listId, text, priority, timeline = null, stakeholder = null) =>
+  const addTask = (listId, text, timeline = null, stakeholder = null) =>
     update((d) => ({
       ...d,
-      tasks: [...(d.tasks ?? []), { id: uid(), listId, text, priority, rank: null, timeline: timeline ?? null, stakeholder: stakeholder ?? null, completed: false }],
+      tasks: [...(d.tasks ?? []), { id: uid(), listId, text, rank: null, timeline: timeline ?? null, stakeholder: stakeholder ?? null, completed: false }],
     }));
   const updateTask = (taskId, patch) => update((d) => ({ ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, ...patch } : t) }));
   const deleteTask = (taskId) => update((d) => ({ ...d, tasks: clearAndCompactRank(d.tasks, taskId).filter((t) => t.id !== taskId) }));
@@ -1021,7 +919,6 @@ function TaskApp({ user }) {
     return { ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, completed: false } : t) };
   });
   const changeRank = (taskId, r) => update((d) => ({ ...d, tasks: applySmartRank(d.tasks, taskId, r) }));
-  const changePriority = (taskId, p) => update((d) => ({ ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, priority: p } : t) }));
   const changeTimeline = (taskId, v) =>
     update((d) => ({
       ...d,
@@ -1102,7 +999,7 @@ function TaskApp({ user }) {
   const sharedProps = {
     stakeholders,
     onUpdateTask: updateTask, onDeleteTask: deleteTask, onCompleteTask: completeTask,
-    onRank: changeRank, onPriority: changePriority, onTimeline: changeTimeline, onStakeholder: changeStakeholder,
+    onRank: changeRank, onTimeline: changeTimeline, onStakeholder: changeStakeholder,
     onTaskDragStart, onTaskDragEnd, onTaskDragOver, onTaskDrop,
     onListDragStart, onListDragEnd, onListDragOver, onListDrop, draggingTaskId,
   };
@@ -1120,7 +1017,6 @@ function TaskApp({ user }) {
         <nav style={{ flex: 1, overflowY: "auto", padding: "0 8px", minWidth: 220 }}>
           <NavItem label="⏱️ Timeline" count={timelineCount} active={activeView === "__timeline__"} onClick={() => setActiveView("__timeline__")} />
           <NavItem label="⭐ Focus Summary" active={activeView === "__summary__"} onClick={() => setActiveView("__summary__")} />
-          <NavItem label="🎯 Priority Summary" active={activeView === "__priority__"} onClick={() => setActiveView("__priority__")} />
           <NavItem label="⊞ Board View" active={activeView === "__all__"} onClick={() => setActiveView("__all__")} />
           <NavItem label="👥 Stakeholders" count={stakeholders.length} active={activeView === "__stakeholders__"} onClick={() => setActiveView("__stakeholders__")} />
           <div style={{ borderTop: "1px solid #f1f3f4", margin: "6px 0" }} />
@@ -1152,7 +1048,6 @@ function TaskApp({ user }) {
           <span style={{ fontSize: 15, fontWeight: 600, color: "#202124", flex: 1 }}>
             {activeView === "__timeline__" ? "⏱️ Timeline"
               : activeView === "__summary__" ? "⭐ Focus Summary"
-              : activeView === "__priority__" ? "🎯 Priority Summary"
               : activeView === "__all__" ? "⊞ Board View"
               : activeView === "__stakeholders__" ? "👥 Stakeholders"
               : orderedLists.find((l) => l.id === activeView)?.title ?? "Tasks"}
@@ -1173,7 +1068,7 @@ function TaskApp({ user }) {
             <div style={{ flex: 1, overflowY: "auto" }}>
               <TimelineView
                 allTasks={tasks} lists={lists} stakeholders={stakeholders}
-                onComplete={completeTask} onRank={changeRank} onPriority={changePriority}
+                onComplete={completeTask} onRank={changeRank}
                 onTimeline={changeTimeline} onStakeholder={changeStakeholder} onUpdateTask={updateTask}
               />
             </div>
@@ -1181,15 +1076,7 @@ function TaskApp({ user }) {
             <div style={{ flex: 1, overflowY: "auto" }}>
               <SummaryView
                 allTasks={tasks} stakeholders={stakeholders}
-                onComplete={completeTask} onRank={changeRank} onPriority={changePriority}
-                onTimeline={changeTimeline} onStakeholder={changeStakeholder} onUpdateTask={updateTask}
-              />
-            </div>
-          ) : activeView === "__priority__" ? (
-            <div style={{ flex: 1, overflowY: "auto" }}>
-              <PrioritySummaryView
-                allTasks={tasks} stakeholders={stakeholders}
-                onComplete={completeTask} onRank={changeRank} onPriority={changePriority}
+                onComplete={completeTask} onRank={changeRank}
                 onTimeline={changeTimeline} onStakeholder={changeStakeholder} onUpdateTask={updateTask}
               />
             </div>
