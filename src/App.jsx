@@ -987,10 +987,14 @@ function TagDefinitionManagerView({
   onAdd,
   onUpdate,
   onDelete,
+  onReorder,
 }) {
   const [name, setName] = useState("");
   const [abbr, setAbbr] = useState("");
   const [error, setError] = useState("");
+  const dragRef = useRef({});
+  const [draggingId, setDraggingId] = useState(null);
+  const [dragOverId, setDragOverId] = useState(null);
 
   const handleAdd = (e) => {
     e.preventDefault();
@@ -1015,10 +1019,39 @@ function TagDefinitionManagerView({
     setAbbr("");
   };
 
+  const handleDragStart = (e, id) => {
+    e.dataTransfer.setData("itemId", id);
+    dragRef.current = { id };
+    setDraggingId(id);
+  };
+
+  const handleDragOver = (e, id) => {
+    e.preventDefault();
+    if (dragRef.current.id && dragRef.current.id !== id) {
+      setDragOverId(id);
+    }
+  };
+
+  const handleDrop = (e, targetId) => {
+    e.preventDefault();
+    const sourceId = dragRef.current.id;
+    setDraggingId(null);
+    setDragOverId(null);
+    dragRef.current = {};
+    if (!sourceId || sourceId === targetId) return;
+    onReorder(sourceId, targetId);
+  };
+
+  const handleDragEnd = () => {
+    setDraggingId(null);
+    setDragOverId(null);
+    dragRef.current = {};
+  };
+
   return (
     <div style={{ padding: "20px 24px", maxWidth: 620 }}>
       <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 600, color: "#202124" }}>{icon} {title}</h2>
-      <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>{description}</p>
+      <p style={{ margin: "0 0 16px", fontSize: 13, color: "#5f6368" }}>{description} Drag rows to reorder.</p>
 
       <form onSubmit={handleAdd} style={{ display: "flex", gap: 8, marginBottom: 14, background: "white", padding: 12, borderRadius: 8, border: "1px solid #e0e0e0", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
         <input
@@ -1055,8 +1088,27 @@ function TagDefinitionManagerView({
       ) : (
         items.map((item) => {
           const assignedCount = tasks.filter((t) => t[taskFieldKey]?.toUpperCase() === item.abbr.toUpperCase() && !t.completed).length;
+          const isDragging = draggingId === item.id;
+          const isOver = dragOverId === item.id;
           return (
-            <div key={item.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+            <div
+              key={item.id}
+              draggable
+              onDragStart={(e) => handleDragStart(e, item.id)}
+              onDragOver={(e) => handleDragOver(e, item.id)}
+              onDragLeave={() => { if (dragOverId === item.id) setDragOverId(null); }}
+              onDrop={(e) => handleDrop(e, item.id)}
+              onDragEnd={handleDragEnd}
+              style={{
+                display: "flex", alignItems: "center", gap: 10, padding: "10px 12px",
+                background: isDragging ? "#e8f0fe" : "white",
+                borderRadius: 8,
+                border: isOver ? "1.5px solid #1a73e8" : "1px solid #e0e0e0",
+                marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                cursor: "grab", opacity: isDragging ? 0.75 : 1,
+              }}
+            >
+              <span style={{ color: "#bdbdbd", fontSize: 13, flexShrink: 0, userSelect: "none" }} title="Drag to reorder">⠿</span>
               <span style={{
                 minWidth: 34, textAlign: "center", fontSize: 11, fontWeight: 700,
                 background: badgeColors.bg, color: badgeColors.text, border: `1.5px solid ${badgeColors.border}`,
@@ -1204,7 +1256,7 @@ function TaskApp({ user }) {
       tasks: d.tasks.map((t) => (t.id === taskId ? { ...t, category: c ?? null } : t)),
     }));
 
-  // Stakeholder CRUD
+  // Stakeholder CRUD & Reorder
   const addStakeholder = (name, abbr) =>
     update((d) => ({
       ...d,
@@ -1227,8 +1279,18 @@ function TaskApp({ user }) {
         ),
       };
     });
+  const reorderStakeholders = (fromId, toId) =>
+    update((d) => {
+      const arr = [...(d.stakeholders ?? [])];
+      const fi = arr.findIndex((s) => s.id === fromId);
+      const ti = arr.findIndex((s) => s.id === toId);
+      if (fi < 0 || ti < 0) return d;
+      const [moved] = arr.splice(fi, 1);
+      arr.splice(ti, 0, moved);
+      return { ...d, stakeholders: arr };
+    });
 
-  // Category CRUD
+  // Category CRUD & Reorder
   const addCategory = (name, abbr) =>
     update((d) => ({
       ...d,
@@ -1250,6 +1312,16 @@ function TaskApp({ user }) {
           t.category?.toUpperCase() === removedAbbr ? { ...t, category: null } : t
         ),
       };
+    });
+  const reorderCategories = (fromId, toId) =>
+    update((d) => {
+      const arr = [...(d.categories ?? [])];
+      const fi = arr.findIndex((c) => c.id === fromId);
+      const ti = arr.findIndex((c) => c.id === toId);
+      if (fi < 0 || ti < 0) return d;
+      const [moved] = arr.splice(fi, 1);
+      arr.splice(ti, 0, moved);
+      return { ...d, categories: arr };
     });
 
   const onTaskDragStart = (taskId) => { taskDragRef.current = { taskId }; setDraggingTaskId(taskId); };
@@ -1418,6 +1490,7 @@ function TaskApp({ user }) {
                 onAdd={addStakeholder}
                 onUpdate={updateStakeholder}
                 onDelete={deleteStakeholder}
+                onReorder={reorderStakeholders}
               />
             </div>
           ) : activeView === "__categories__" ? (
@@ -1437,6 +1510,7 @@ function TaskApp({ user }) {
                 onAdd={addCategory}
                 onUpdate={updateCategory}
                 onDelete={deleteCategory}
+                onReorder={reorderCategories}
               />
             </div>
           ) : (
