@@ -324,7 +324,7 @@ function TagAbbrevField({
   maxLength,
   emptyLabel,
   entityName,
-  colors,
+  activeColors,
   dropdownAlign = "right",
   onChange,
 }) {
@@ -403,8 +403,8 @@ function TagAbbrevField({
           }}
           style={{
             width: width + 4, fontSize: 10, fontWeight: 700, textAlign: "center",
-            border: `1.5px solid ${colors.text}`, borderRadius: 4, padding: "1px 2px",
-            outline: "none", background: colors.bg, color: colors.text,
+            border: "1.5px solid #1a73e8", borderRadius: 4, padding: "1px 2px",
+            outline: "none", background: "#e8f0fe", color: "#1a73e8",
             fontFamily: "inherit", textTransform: "uppercase",
           }}
           autoFocus
@@ -437,10 +437,10 @@ function TagAbbrevField({
                 style={{
                   display: "flex", alignItems: "center", gap: 6, padding: "5px 8px",
                   fontSize: 11, cursor: "pointer",
-                  background: value === item.abbr ? colors.bg : "white",
+                  background: value === item.abbr ? activeColors.bg : "white",
                 }}
               >
-                <span style={{ fontWeight: 700, color: colors.text, minWidth: 22 }}>{item.abbr}</span>
+                <span style={{ fontWeight: 700, color: activeColors.text, minWidth: 22 }}>{item.abbr}</span>
                 <span style={{ color: "#5f6368", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.name}</span>
               </div>
             ))
@@ -461,10 +461,10 @@ function TagAbbrevField({
       title={currentItem ? `${emptyLabel}: ${currentItem.name} (${currentItem.abbr})` : `Assign ${emptyLabel.toLowerCase()}`}
       style={{
         minWidth: width, fontSize: 10, fontWeight: 700, lineHeight: "14px", textAlign: "center",
-        border: `1.5px solid ${colors.border}`,
+        border: `1.5px solid ${currentItem ? activeColors.border : "#dadce0"}`,
         borderRadius: 4, padding: "1px 3px",
-        background: colors.bg,
-        color: currentItem ? colors.text : colors.emptyText,
+        background: currentItem ? activeColors.bg : "#f8f9fa",
+        color: currentItem ? activeColors.text : "#9aa0a6",
         cursor: "pointer", fontFamily: "inherit", flexShrink: 0,
         WebkitTapHighlightColor: "transparent",
       }}
@@ -482,7 +482,7 @@ function StakeholderField({ value, stakeholders, onChange }) {
       maxLength={2}
       emptyLabel="Stakeholder"
       entityName="stakeholders"
-      colors={{ bg: "#e3f2fd", text: "#1565c0", border: "#90caf9", emptyText: "#64b5f6" }}
+      activeColors={{ bg: "#e3f2fd", text: "#1565c0", border: "#90caf9" }}
       dropdownAlign="right"
       onChange={onChange}
     />
@@ -497,7 +497,7 @@ function CategoryField({ value, categories, onChange }) {
       maxLength={1}
       emptyLabel="Category"
       entityName="categories"
-      colors={{ bg: "#e8f5e9", text: "#2e7d32", border: "#a5d6a7", emptyText: "#81c784" }}
+      activeColors={{ bg: "#e8f5e9", text: "#2e7d32", border: "#a5d6a7" }}
       dropdownAlign="left"
       onChange={onChange}
     />
@@ -523,7 +523,7 @@ function RankField({ rank, onChange }) {
       onBlur={commit}
       onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { setEditing(false); setVal(rank ?? ""); } }}
       onClick={(e) => e.stopPropagation()}
-      style={{ width: 38, fontSize: 11, textAlign: "center", border: "1.5px solid #5f6368", borderRadius: 4, padding: "1px 3px", outline: "none", background: "#f1f3f4", color: "#202124", fontFamily: "inherit", flexShrink: 0 }}
+      style={{ width: 38, fontSize: 11, textAlign: "center", border: "1.5px solid #1a73e8", borderRadius: 4, padding: "1px 3px", outline: "none", background: "#e8f0fe", color: "#1a73e8", fontFamily: "inherit", flexShrink: 0 }}
       autoFocus />
   );
   return (
@@ -532,11 +532,11 @@ function RankField({ rank, onChange }) {
       onClick={(e) => { e.stopPropagation(); setEditing(true); setTimeout(() => inputRef.current?.select(), 40); }}
       title="Click to set rank"
       style={{
-        minWidth: 36, fontSize: 11, fontWeight: rank != null ? 600 : 400, textAlign: "center",
-        border: `1.5px solid ${rank != null ? "#bdbdbd" : "#dadce0"}`,
+        minWidth: 36, fontSize: 11, textAlign: "center",
+        border: `1.5px solid ${rank != null ? "#1a73e8" : "#dadce0"}`,
         borderRadius: 4, padding: "1px 4px",
-        background: "#f1f3f4",
-        color: rank != null ? "#3c4043" : "#80868b",
+        background: rank != null ? "#e8f0fe" : "#f8f9fa",
+        color: rank != null ? "#1a73e8" : "#9aa0a6",
         cursor: "pointer", fontFamily: "inherit", flexShrink: 0,
         WebkitTapHighlightColor: "transparent",
       }}
