@@ -324,7 +324,8 @@ function TagAbbrevField({
   maxLength,
   emptyLabel,
   entityName,
-  activeColors,
+  colors,
+  dropdownAlign = "right",
   onChange,
 }) {
   const [editing, setEditing] = useState(false);
@@ -402,14 +403,16 @@ function TagAbbrevField({
           }}
           style={{
             width: width + 4, fontSize: 10, fontWeight: 700, textAlign: "center",
-            border: "1.5px solid #1a73e8", borderRadius: 4, padding: "1px 2px",
-            outline: "none", background: "#e8f0fe", color: "#1a73e8",
+            border: `1.5px solid ${colors.text}`, borderRadius: 4, padding: "1px 2px",
+            outline: "none", background: colors.bg, color: colors.text,
             fontFamily: "inherit", textTransform: "uppercase",
           }}
           autoFocus
         />
         <div style={{
-          position: "absolute", top: "100%", right: 0, marginTop: 3,
+          position: "absolute", top: "100%",
+          ...(dropdownAlign === "left" ? { left: 0 } : { right: 0 }),
+          marginTop: 3,
           background: "white", border: "1px solid #dadce0", borderRadius: 6,
           boxShadow: "0 4px 12px rgba(0,0,0,0.14)", zIndex: 50, minWidth: 135,
           maxHeight: 160, overflowY: "auto",
@@ -434,10 +437,10 @@ function TagAbbrevField({
                 style={{
                   display: "flex", alignItems: "center", gap: 6, padding: "5px 8px",
                   fontSize: 11, cursor: "pointer",
-                  background: value === item.abbr ? activeColors.bg : "white",
+                  background: value === item.abbr ? colors.bg : "white",
                 }}
               >
-                <span style={{ fontWeight: 700, color: activeColors.text, minWidth: 22 }}>{item.abbr}</span>
+                <span style={{ fontWeight: 700, color: colors.text, minWidth: 22 }}>{item.abbr}</span>
                 <span style={{ color: "#5f6368", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.name}</span>
               </div>
             ))
@@ -458,10 +461,10 @@ function TagAbbrevField({
       title={currentItem ? `${emptyLabel}: ${currentItem.name} (${currentItem.abbr})` : `Assign ${emptyLabel.toLowerCase()}`}
       style={{
         minWidth: width, fontSize: 10, fontWeight: 700, lineHeight: "14px", textAlign: "center",
-        border: `1.5px solid ${currentItem ? activeColors.border : "#dadce0"}`,
+        border: `1.5px solid ${colors.border}`,
         borderRadius: 4, padding: "1px 3px",
-        background: currentItem ? activeColors.bg : "#f8f9fa",
-        color: currentItem ? activeColors.text : "#9aa0a6",
+        background: colors.bg,
+        color: currentItem ? colors.text : colors.emptyText,
         cursor: "pointer", fontFamily: "inherit", flexShrink: 0,
         WebkitTapHighlightColor: "transparent",
       }}
@@ -479,7 +482,8 @@ function StakeholderField({ value, stakeholders, onChange }) {
       maxLength={2}
       emptyLabel="Stakeholder"
       entityName="stakeholders"
-      activeColors={{ bg: "#e3f2fd", text: "#1565c0", border: "#90caf9" }}
+      colors={{ bg: "#e3f2fd", text: "#1565c0", border: "#90caf9", emptyText: "#64b5f6" }}
+      dropdownAlign="right"
       onChange={onChange}
     />
   );
@@ -493,7 +497,8 @@ function CategoryField({ value, categories, onChange }) {
       maxLength={1}
       emptyLabel="Category"
       entityName="categories"
-      activeColors={{ bg: "#e8f5e9", text: "#2e7d32", border: "#a5d6a7" }}
+      colors={{ bg: "#e8f5e9", text: "#2e7d32", border: "#a5d6a7", emptyText: "#81c784" }}
+      dropdownAlign="left"
       onChange={onChange}
     />
   );
@@ -518,7 +523,7 @@ function RankField({ rank, onChange }) {
       onBlur={commit}
       onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") { setEditing(false); setVal(rank ?? ""); } }}
       onClick={(e) => e.stopPropagation()}
-      style={{ width: 38, fontSize: 11, textAlign: "center", border: "1.5px solid #1a73e8", borderRadius: 4, padding: "1px 3px", outline: "none", background: "#e8f0fe", color: "#1a73e8", fontFamily: "inherit", flexShrink: 0 }}
+      style={{ width: 38, fontSize: 11, textAlign: "center", border: "1.5px solid #5f6368", borderRadius: 4, padding: "1px 3px", outline: "none", background: "#f1f3f4", color: "#202124", fontFamily: "inherit", flexShrink: 0 }}
       autoFocus />
   );
   return (
@@ -527,11 +532,11 @@ function RankField({ rank, onChange }) {
       onClick={(e) => { e.stopPropagation(); setEditing(true); setTimeout(() => inputRef.current?.select(), 40); }}
       title="Click to set rank"
       style={{
-        minWidth: 36, fontSize: 11, textAlign: "center",
-        border: `1.5px solid ${rank != null ? "#1a73e8" : "#dadce0"}`,
+        minWidth: 36, fontSize: 11, fontWeight: rank != null ? 600 : 400, textAlign: "center",
+        border: `1.5px solid ${rank != null ? "#bdbdbd" : "#dadce0"}`,
         borderRadius: 4, padding: "1px 4px",
-        background: rank != null ? "#e8f0fe" : "#f8f9fa",
-        color: rank != null ? "#1a73e8" : "#9aa0a6",
+        background: "#f1f3f4",
+        color: rank != null ? "#3c4043" : "#80868b",
         cursor: "pointer", fontFamily: "inherit", flexShrink: 0,
         WebkitTapHighlightColor: "transparent",
       }}
@@ -571,6 +576,7 @@ function InlineText({ value, onSave, multiline = false, textStyle = {}, placehol
 }
 
 // ── TaskRow ───────────────────────────────────────────────────────────────────
+// Order: Category -> Text -> Stakeholder -> Timeline -> Rank
 function TaskRow({ task, stakeholders, categories, onUpdate, onDelete, onComplete, onRank, onTimeline, onStakeholder, onCategory, isDragging, onDragStart, onDragEnd, onDragOver, onDrop }) {
   return (
     <div draggable
@@ -582,12 +588,12 @@ function TaskRow({ task, stakeholders, categories, onUpdate, onDelete, onComplet
       <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
         onClick={(e) => e.stopPropagation()}
         style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
+      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <InlineText value={task.text} onSave={(t) => onUpdate(task.id, { text: t })} multiline={false}
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
-      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
       <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
+      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
       <button onClick={(e) => { e.stopPropagation(); onDelete(task.id); }}
         style={{ background: "none", border: "none", cursor: "pointer", color: "#bdbdbd", fontSize: 17, padding: "0 2px", lineHeight: 1, flexShrink: 0 }}
         title="Delete">×</button>
@@ -596,6 +602,7 @@ function TaskRow({ task, stakeholders, categories, onUpdate, onDelete, onComplet
 }
 
 // ── NewTask ───────────────────────────────────────────────────────────────────
+// Order: Category -> Text -> Stakeholder -> Timeline -> Add
 function NewTask({ stakeholders, categories, onAdd }) {
   const [text, setText] = useState("");
   const [timeline, setTimeline] = useState(null);
@@ -614,10 +621,10 @@ function NewTask({ stakeholders, categories, onAdd }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 4, padding: "7px 10px", borderTop: "1px solid #f1f3f4", background: "#fafafa", flexShrink: 0 }}>
       <span style={{ color: "#9aa0a6", fontSize: 16, flexShrink: 0 }}>+</span>
+      <CategoryField value={category} categories={categories} onChange={setCategory} />
       <input value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
         placeholder="Add a task"
         style={{ flex: 1, border: "none", outline: "none", fontSize: 13, background: "transparent", fontFamily: "inherit", color: "#202124", minWidth: 0 }} />
-      <CategoryField value={category} categories={categories} onChange={setCategory} />
       <StakeholderField value={stakeholder} stakeholders={stakeholders} onChange={setStakeholder} />
       <TimelineBtn timeline={timeline} onChange={setTimeline} />
       <button onClick={submit}
@@ -696,14 +703,13 @@ function SummaryView({ allTasks, stakeholders, categories, onComplete, onRank, o
         ? <div style={{ padding: 24, background: "white", borderRadius: 8, border: "1px solid #e0e0e0", color: "#9aa0a6", fontSize: 14, textAlign: "center" }}>No ranked tasks yet. Click — on any task to assign a rank.</div>
         : ranked.map((task) => (
           <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
-            <span style={{ fontSize: 12, color: "#1a73e8", fontWeight: 700, minWidth: 26, flexShrink: 0 }}>#{task.rank}</span>
             <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
               style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
-            <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false} textStyle={{ color: "#202124" }} placeholder="Task" />
             <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
+            <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false} textStyle={{ color: "#202124" }} placeholder="Task" />
             <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-            <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
             <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
+            <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
           </div>
         ))
       }
@@ -731,13 +737,13 @@ function TimelineView({ allTasks, lists, stakeholders, categories, onComplete, o
     <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)", opacity: task.completed ? 0.65 : 1 }}>
       <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
         style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
+      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false}
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
       <span style={{ fontSize: 11, color: "#9aa0a6", flexShrink: 0, maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{listName(task.listId)}</span>
-      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
       <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
+      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
     </div>
   );
 
@@ -766,7 +772,7 @@ function TimelineView({ allTasks, lists, stakeholders, categories, onComplete, o
       {filteredTasks.length === 0
         ? (
           <div style={{ padding: 24, background: "white", borderRadius: 8, border: "1px solid #e0e0e0", color: "#9aa0a6", fontSize: 14, textAlign: "center" }}>
-            No tasks marked "{filter}". Click the timeline box next to rank on any task to cycle (blank → Q → T → 2 → W).
+            No tasks marked "{filter}". Click the timeline box on any task to cycle (blank → Q → T → 2 → W).
           </div>
         )
         : (
@@ -809,13 +815,13 @@ function ByStakeholderView({ allTasks, lists, stakeholders, categories, onComple
     <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)", opacity: task.completed ? 0.65 : 1 }}>
       <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
         style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
+      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false}
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
       <span style={{ fontSize: 11, color: "#9aa0a6", flexShrink: 0, maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{listName(task.listId)}</span>
-      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
       <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
+      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
     </div>
   );
 
@@ -899,13 +905,13 @@ function ByCategoryView({ allTasks, lists, stakeholders, categories, onComplete,
     <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 12px", background: "white", borderRadius: 8, border: "1px solid #e0e0e0", marginBottom: 6, boxShadow: "0 1px 2px rgba(0,0,0,0.05)", opacity: task.completed ? 0.65 : 1 }}>
       <input type="checkbox" checked={task.completed} onChange={() => onComplete(task.id)}
         style={{ accentColor: "#1a73e8", flexShrink: 0, width: 15, height: 15, cursor: "pointer" }} />
+      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <InlineText value={task.text} onSave={(t) => onUpdateTask(task.id, { text: t })} multiline={false}
         textStyle={task.completed ? { textDecoration: "line-through", color: "#9aa0a6" } : { color: "#202124" }} placeholder="Task" />
       <span style={{ fontSize: 11, color: "#9aa0a6", flexShrink: 0, maxWidth: 90, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{listName(task.listId)}</span>
-      <CategoryField value={task.category} categories={categories} onChange={(c) => onCategory(task.id, c)} />
       <StakeholderField value={task.stakeholder} stakeholders={stakeholders} onChange={(s) => onStakeholder(task.id, s)} />
-      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
       <TimelineBtn timeline={getTaskTimeline(task)} onChange={(v) => onTimeline(task.id, v)} />
+      <RankField rank={task.rank} onChange={(r) => onRank(task.id, r)} />
     </div>
   );
 
