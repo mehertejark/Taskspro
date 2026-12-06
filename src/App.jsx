@@ -1154,7 +1154,7 @@ function NavItem({ label, icon, count, active, onClick }) {
 // ── TaskApp (shown after successful login) ────────────────────────────────────
 function TaskApp({ user }) {
   const [data, setData] = useState(null);
-  const [activeView, setActiveView] = useState("__summary__");
+  const [activeView, setActiveView] = useState("__all__");
   const [syncStatus, setSyncStatus] = useState("connecting");
   const [ready, setReady] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -1214,7 +1214,7 @@ function TaskApp({ user }) {
       removedIds.forEach((tid) => { ts = clearAndCompactRank(ts, tid); });
       return { ...d, lists: (d.lists ?? []).filter((l) => l.id !== listId), tasks: ts.filter((t) => t.listId !== listId), listOrder: (d.listOrder ?? []).filter((id) => id !== listId) };
     });
-    if (activeView === listId) setActiveView("__summary__");
+    if (activeView === listId) setActiveView("__all__");
   };
   const renameList = (listId, title) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, title } : l) }));
   const sortList = (listId, sort) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, sort } : l) }));
@@ -1382,11 +1382,11 @@ function TaskApp({ user }) {
           <SyncDot status={syncStatus} />
         </div>
         <nav style={{ flex: 1, overflowY: "auto", padding: "0 8px", minWidth: 220 }}>
+          <NavItem label="⊞ Board View" active={activeView === "__all__"} onClick={() => setActiveView("__all__")} />
           <NavItem label="⏱️ Timeline" count={timelineCount} active={activeView === "__timeline__"} onClick={() => setActiveView("__timeline__")} />
           <NavItem label="⭐ Focus Summary" active={activeView === "__summary__"} onClick={() => setActiveView("__summary__")} />
           <NavItem label="👤 By Stakeholder" active={activeView === "__by_stakeholder__"} onClick={() => setActiveView("__by_stakeholder__")} />
           <NavItem label="📂 By Category" active={activeView === "__by_category__"} onClick={() => setActiveView("__by_category__")} />
-          <NavItem label="⊞ Board View" active={activeView === "__all__"} onClick={() => setActiveView("__all__")} />
           <NavItem label="👥 Stakeholders" count={stakeholders.length} active={activeView === "__stakeholders__"} onClick={() => setActiveView("__stakeholders__")} />
           <NavItem label="🏷️ Categories" count={categories.length} active={activeView === "__categories__"} onClick={() => setActiveView("__categories__")} />
           <div style={{ borderTop: "1px solid #f1f3f4", margin: "6px 0" }} />
@@ -1416,11 +1416,11 @@ function TaskApp({ user }) {
             <span style={{ display: "block", width: 18, height: 2, background: "#5f6368", borderRadius: 2 }} />
           </button>
           <span style={{ fontSize: 15, fontWeight: 600, color: "#202124", flex: 1 }}>
-            {activeView === "__timeline__" ? "⏱️ Timeline"
+            {activeView === "__all__" ? "⊞ Board View"
+              : activeView === "__timeline__" ? "⏱️ Timeline"
               : activeView === "__summary__" ? "⭐ Focus Summary"
               : activeView === "__by_stakeholder__" ? "👤 By Stakeholder"
               : activeView === "__by_category__" ? "📂 By Category"
-              : activeView === "__all__" ? "⊞ Board View"
               : activeView === "__stakeholders__" ? "👥 Stakeholders"
               : activeView === "__categories__" ? "🏷️ Categories"
               : orderedLists.find((l) => l.id === activeView)?.title ?? "Tasks"}
