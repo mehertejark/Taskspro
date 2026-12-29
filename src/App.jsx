@@ -10,6 +10,7 @@ import {
 } from "firebase/auth";
 
 // ── Firebase Configuration ────────────────────────────────────────────────────
+// PASTE YOUR EXISTING firebaseConfig VALUES HERE
 const firebaseConfig = {
   apiKey: "AIzaSyCIThT9HC0J3AdXDxmwN0Gb2iiV49wOKnY",
   authDomain: "tasks-work-6bc3c.firebaseapp.com",
@@ -25,9 +26,54 @@ const firebaseApp = initializeApp(firebaseConfig);
 const db = getDatabase(firebaseApp);
 const auth = getAuth(firebaseApp);
 const DATA_REF = ref(db, "tasks-data");
+const CONNECTED_REF = ref(db, ".info/connected");
+
+// ── Offline Cache Helpers ─────────────────────────────────────────────────────
+const CACHE_KEY = "tasks_app2_cache_v1";
+const PENDING_KEY = "tasks_app2_pending_sync_v1";
+const USER_KEY = "tasks_app2_cached_user_v1";
+
+function loadCachedData() {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedData(data) {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(data));
+  } catch (e) {
+    console.error("Local cache save error", e);
+  }
+}
+
+function isPendingSync() {
+  return localStorage.getItem(PENDING_KEY) === "1";
+}
+
+function setPendingSync(flag) {
+  if (flag) localStorage.setItem(PENDING_KEY, "1");
+  else localStorage.removeItem(PENDING_KEY);
+}
 
 async function saveData(data) {
-  try { await set(DATA_REF, data); } catch (e) { console.error("Firebase save error", e); }
+  saveCachedData(data);
+  if (!navigator.onLine) {
+    setPendingSync(true);
+    return false;
+  }
+  try {
+    await set(DATA_REF, data);
+    setPendingSync(false);
+    return true;
+  } catch (e) {
+    console.error("Firebase save error (queued for offline sync)", e);
+    setPendingSync(true);
+    return false;
+  }
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
@@ -282,6 +328,7 @@ function SyncDot({ status }) {
     connecting: { color: "#fbbc04", title: "Connecting…" },
     synced:     { color: "#34a853", title: "Synced — real-time" },
     saving:     { color: "#1a73e8", title: "Saving…" },
+    offline:    { color: "#f59e0b", title: "Offline — changes saved locally" },
     error:      { color: "#ea4335", title: "Sync error" },
   }[status] ?? { color: "#9aa0a6", title: "" };
   return (
@@ -674,7 +721,7 @@ function ListCard({ list, tasks, stakeholders, categories, onAddTask, onUpdateTa
             <button onClick={() => setCompletedOpen((o) => !o)}
               style={{ width: "100%", textAlign: "left", padding: "5px 10px", background: "#f8f9fa", border: "none", borderTop: "1px solid #f1f3f4", fontSize: 12, color: "#5f6368", cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", gap: 4 }}>
               <span style={{ display: "inline-block", transform: completedOpen ? "rotate(90deg)" : "none", transition: "transform .2s" }}>▶</span>
-               Completed ({done.length})
+              {" "}Completed ({done.length})
             </button>
             {completedOpen && done.map((t) => (
               <TaskRow key={t.id} task={t} stakeholders={stakeholders} categories={categories} isDragging={false}
@@ -1153,10 +1200,11 @@ function NavItem({ label, icon, count, active, onClick }) {
 
 // ── TaskApp (shown after successful login) ────────────────────────────────────
 function TaskApp({ user }) {
-  const [data, setData] = useState(null);
+  const cachedInitial = loadCachedData();
+  const [data, setData] = useState(cachedInitial);
   const [activeView, setActiveView] = useState("__all__");
-  const [syncStatus, setSyncStatus] = useState("connecting");
-  const [ready, setReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState(navigator.onLine ? "connecting" : "offline");
+  const [ready, setReady] = useState(Boolean(cachedInitial));
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const saveTimer = useRef(null);
@@ -1165,26 +1213,88 @@ function TaskApp({ user }) {
   const listDragRef = useRef({});
   const [draggingListId, setDraggingListId] = useState(null);
 
-  useEffect(() => {
-    const unsub = onValue(DATA_REF, (snapshot) => {
-      const val = snapshot.val();
-      if (val) { setData(val); }
-      else { const defaults = makeDefault(); setData(defaults); set(DATA_REF, defaults); }
-      setReady(true);
-      setSyncStatus("synced");
-    }, (error) => {
-      console.error("Firebase error", error);
-      setSyncStatus("error");
-      setData(makeDefault());
-      setReady(true);
-    });
-    return () => unsub();
+  // Sync queued offline edits whenever connection returns
+  const flushPending = useCallback(async () => {
+    if (!isPendingSync() || !navigator.onLine) return;
+    const cached = loadCachedData();
+    if (!cached) return;
+    setSyncStatus("saving");
+    const ok = await saveData(cached);
+    setSyncStatus(ok ? "synced" : "offline");
   }, []);
 
+  useEffect(() => {
+    // 1. Listen to Firebase Realtime Database updates
+    const unsubData = onValue(
+      DATA_REF,
+      (snapshot) => {
+        // Never overwrite unsynced offline changes with older server data
+        if (isPendingSync()) {
+          flushPending();
+          return;
+        }
+        const val = snapshot.val();
+        if (val) {
+          setData(val);
+          saveCachedData(val);
+        } else {
+          const defaults = makeDefault();
+          setData(defaults);
+          saveCachedData(defaults);
+          if (navigator.onLine) set(DATA_REF, defaults);
+        }
+        setReady(true);
+        setSyncStatus(navigator.onLine ? "synced" : "offline");
+      },
+      (error) => {
+        console.error("Firebase error", error);
+        const fallback = loadCachedData() ?? makeDefault();
+        setData(fallback);
+        setReady(true);
+        setSyncStatus(navigator.onLine ? "error" : "offline");
+      }
+    );
+
+    // 2. Track Firebase connection state
+    const unsubConn = onValue(CONNECTED_REF, (snap) => {
+      if (snap.val() === true) {
+        if (isPendingSync()) flushPending();
+        else setSyncStatus("synced");
+      } else {
+        setSyncStatus("offline");
+      }
+    });
+
+    // 3. Track browser online/offline events
+    const handleOnline = () => flushPending();
+    const handleOffline = () => setSyncStatus("offline");
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      unsubData();
+      unsubConn();
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [flushPending]);
+
   const persist = useCallback((d) => {
+    // Always write to localStorage immediately so offline reloads keep changes
+    saveCachedData(d);
     clearTimeout(saveTimer.current);
+
+    if (!navigator.onLine) {
+      setPendingSync(true);
+      setSyncStatus("offline");
+      return;
+    }
+
     setSyncStatus("saving");
-    saveTimer.current = setTimeout(async () => { await saveData(d); setSyncStatus("synced"); }, 400);
+    saveTimer.current = setTimeout(async () => {
+      const ok = await saveData(d);
+      setSyncStatus(ok ? "synced" : "offline");
+    }, 400);
   }, []);
 
   const update = useCallback((fn) => {
@@ -1534,10 +1644,26 @@ function TaskApp({ user }) {
 
 // ── Root — Auth Gate ──────────────────────────────────────────────────────────
 export default function App() {
-  const [user, setUser] = useState(undefined); // undefined = checking, null = logged out
+  const [user, setUser] = useState(() => {
+    try {
+      const cached = localStorage.getItem(USER_KEY);
+      return cached ? JSON.parse(cached) : undefined;
+    } catch {
+      return undefined;
+    }
+  });
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => setUser(u ?? null));
+    const unsub = onAuthStateChanged(auth, (u) => {
+      if (u) {
+        const info = { uid: u.uid, email: u.email };
+        localStorage.setItem(USER_KEY, JSON.stringify(info));
+        setUser(info);
+      } else if (navigator.onLine) {
+        localStorage.removeItem(USER_KEY);
+        setUser(null);
+      }
+    });
     return () => unsub();
   }, []);
 
