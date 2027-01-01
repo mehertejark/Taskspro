@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { initializeApp } from "firebase/app";
-import { getDatabase, ref, onValue, set } from "firebase/database";
+import { getDatabase, ref, onValue, set, runTransaction } from "firebase/database";
 import {
   getAuth,
   signInWithEmailAndPassword,
@@ -31,6 +31,7 @@ const CONNECTED_REF = ref(db, ".info/connected");
 // ── Offline Cache Helpers ─────────────────────────────────────────────────────
 const CACHE_KEY = "tasks_app2_cache_v1";
 const PENDING_KEY = "tasks_app2_pending_sync_v1";
+const DELETED_KEY = "tasks_app2_deleted_ids_v1";
 const USER_KEY = "tasks_app2_cached_user_v1";
 
 function loadCachedData() {
@@ -59,25 +60,104 @@ function setPendingSync(flag) {
   else localStorage.removeItem(PENDING_KEY);
 }
 
-async function saveData(data) {
-  saveCachedData(data);
+function loadDeletedIds() {
+  try {
+    const raw = localStorage.getItem(DELETED_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDeletedIds(idsSet) {
+  try {
+    if (idsSet.size === 0) localStorage.removeItem(DELETED_KEY);
+    else localStorage.setItem(DELETED_KEY, JSON.stringify(Array.from(idsSet)));
+  } catch (e) {
+    console.error("Deleted IDs save error", e);
+  }
+}
+
+function recordDeletedIds(ids) {
+  if (!ids || ids.length === 0) return;
+  const set = loadDeletedIds();
+  ids.forEach((id) => { if (id) set.add(id); });
+  saveDeletedIds(set);
+}
+
+function clearDeletedIds() {
+  localStorage.removeItem(DELETED_KEY);
+}
+
+function mergeById(remoteArr = [], localArr = [], deletedIds = new Set()) {
+  const map = new Map();
+  for (const item of remoteArr ?? []) {
+    if (item && item.id && !deletedIds.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  for (const item of localArr ?? []) {
+    if (!item || !item.id || deletedIds.has(item.id)) continue;
+    const existing = map.get(item.id);
+    if (!existing || (item.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeDatasets(remote, local, deletedIds = new Set()) {
+  if (!remote) return local;
+  if (!local) return remote;
+
+  const lists = mergeById(remote.lists, local.lists, deletedIds);
+  const validListIds = new Set(lists.map((l) => l.id));
+  const combinedOrder = [];
+  const seen = new Set();
+  for (const id of [...(local.listOrder ?? []), ...(remote.listOrder ?? [])]) {
+    if (validListIds.has(id) && !deletedIds.has(id) && !seen.has(id)) {
+      seen.add(id);
+      combinedOrder.push(id);
+    }
+  }
+
+  return {
+    ...remote,
+    listOrder: combinedOrder,
+    lists,
+    stakeholders: mergeById(remote.stakeholders, local.stakeholders, deletedIds),
+    categories: mergeById(remote.categories, local.categories, deletedIds),
+    tasks: mergeById(remote.tasks, local.tasks, deletedIds),
+  };
+}
+
+async function mergeAndSaveData(localData) {
+  saveCachedData(localData);
   if (!navigator.onLine) {
     setPendingSync(true);
-    return false;
+    return { ok: false, merged: localData };
   }
   try {
-    await set(DATA_REF, data);
+    const deletedIds = loadDeletedIds();
+    const result = await runTransaction(DATA_REF, (remote) => {
+      if (!remote) return localData;
+      return mergeDatasets(remote, localData, deletedIds);
+    });
+    const merged = result.snapshot?.val() ?? localData;
+    saveCachedData(merged);
     setPendingSync(false);
-    return true;
+    clearDeletedIds();
+    return { ok: true, merged };
   } catch (e) {
-    console.error("Firebase save error (queued for offline sync)", e);
+    console.error("Firebase merge error (queued for offline sync)", e);
     setPendingSync(true);
-    return false;
+    return { ok: false, merged: localData };
   }
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 const uid = () => Math.random().toString(36).slice(2, 10);
+const now = () => Date.now();
 
 // Timeline cycle: (blank) -> Q -> T -> 2 -> W -> (blank)
 const TIMELINE_VALUES = [null, "Q", "T", "2", "W"];
@@ -144,24 +224,49 @@ function sortByRank(tasks) {
 }
 
 function applySmartRank(allTasks, taskId, newRank) {
+  const ts = now();
   let tasks = allTasks.map((t) => ({ ...t }));
   const task = tasks.find((t) => t.id === taskId);
   if (!task) return allTasks;
   const oldRank = task.rank;
   if (newRank == null) {
-    if (oldRank != null) tasks.forEach((t) => { if (t.id !== taskId && t.rank != null && t.rank > oldRank) t.rank--; });
+    if (oldRank != null) tasks.forEach((t) => {
+      if (t.id !== taskId && t.rank != null && t.rank > oldRank) {
+        t.rank--;
+        t.updatedAt = ts;
+      }
+    });
     task.rank = null;
+    task.updatedAt = ts;
     return tasks;
   }
   if (oldRank == null) {
-    tasks.forEach((t) => { if (t.id !== taskId && t.rank != null && t.rank >= newRank) t.rank++; });
+    tasks.forEach((t) => {
+      if (t.id !== taskId && t.rank != null && t.rank >= newRank) {
+        t.rank++;
+        t.updatedAt = ts;
+      }
+    });
     task.rank = newRank;
+    task.updatedAt = ts;
   } else if (newRank < oldRank) {
-    tasks.forEach((t) => { if (t.id !== taskId && t.rank != null && t.rank >= newRank && t.rank < oldRank) t.rank++; });
+    tasks.forEach((t) => {
+      if (t.id !== taskId && t.rank != null && t.rank >= newRank && t.rank < oldRank) {
+        t.rank++;
+        t.updatedAt = ts;
+      }
+    });
     task.rank = newRank;
+    task.updatedAt = ts;
   } else if (newRank > oldRank) {
-    tasks.forEach((t) => { if (t.id !== taskId && t.rank != null && t.rank > oldRank && t.rank <= newRank) t.rank--; });
+    tasks.forEach((t) => {
+      if (t.id !== taskId && t.rank != null && t.rank > oldRank && t.rank <= newRank) {
+        t.rank--;
+        t.updatedAt = ts;
+      }
+    });
     task.rank = newRank;
+    task.updatedAt = ts;
   }
   return tasks;
 }
@@ -170,35 +275,37 @@ function clearAndCompactRank(allTasks, taskId) {
   const task = allTasks.find((t) => t.id === taskId);
   if (!task || task.rank == null) return allTasks;
   const r = task.rank;
+  const ts = now();
   return allTasks.map((t) => {
-    if (t.id === taskId) return { ...t, rank: null };
-    if (t.rank != null && t.rank > r) return { ...t, rank: t.rank - 1 };
+    if (t.id === taskId) return { ...t, rank: null, updatedAt: ts };
+    if (t.rank != null && t.rank > r) return { ...t, rank: t.rank - 1, updatedAt: ts };
     return t;
   });
 }
 
 function makeDefault() {
   const l1 = uid(), l2 = uid(), l3 = uid();
+  const ts = now();
   return {
     listOrder: [l1, l2, l3],
     lists: [
-      { id: l1, title: "My Tasks", sort: "manual" },
-      { id: l2, title: "Work", sort: "manual" },
-      { id: l3, title: "Personal", sort: "manual" },
+      { id: l1, title: "My Tasks", sort: "manual", updatedAt: ts },
+      { id: l2, title: "Work", sort: "manual", updatedAt: ts },
+      { id: l3, title: "Personal", sort: "manual", updatedAt: ts },
     ],
     stakeholders: [
-      { id: uid(), name: "Self", abbr: "ME" },
+      { id: uid(), name: "Self", abbr: "ME", updatedAt: ts },
     ],
     categories: [
-      { id: uid(), name: "Work", abbr: "W" },
-      { id: uid(), name: "Personal", abbr: "P" },
+      { id: uid(), name: "Work", abbr: "W", updatedAt: ts },
+      { id: uid(), name: "Personal", abbr: "P", updatedAt: ts },
     ],
     tasks: [
-      { id: uid(), listId: l1, text: "Review project proposal", rank: 1, timeline: "T", stakeholder: "ME", category: "W", completed: false },
-      { id: uid(), listId: l1, text: "Send weekly update email", rank: 3, timeline: "Q", stakeholder: null, category: "W", completed: false },
-      { id: uid(), listId: l2, text: "Fix critical bug in prod", rank: 2, timeline: "T", stakeholder: null, category: "W", completed: false },
-      { id: uid(), listId: l2, text: "Write unit tests", rank: null, timeline: "2", stakeholder: null, category: "W", completed: false },
-      { id: uid(), listId: l3, text: "Book dentist appointment", rank: 4, timeline: "W", stakeholder: null, category: "P", completed: false },
+      { id: uid(), listId: l1, text: "Review project proposal", rank: 1, timeline: "T", stakeholder: "ME", category: "W", completed: false, updatedAt: ts },
+      { id: uid(), listId: l1, text: "Send weekly update email", rank: 3, timeline: "Q", stakeholder: null, category: "W", completed: false, updatedAt: ts },
+      { id: uid(), listId: l2, text: "Fix critical bug in prod", rank: 2, timeline: "T", stakeholder: null, category: "W", completed: false, updatedAt: ts },
+      { id: uid(), listId: l2, text: "Write unit tests", rank: null, timeline: "2", stakeholder: null, category: "W", completed: false, updatedAt: ts },
+      { id: uid(), listId: l3, text: "Book dentist appointment", rank: 4, timeline: "W", stakeholder: null, category: "P", completed: false, updatedAt: ts },
     ],
   };
 }
@@ -1213,13 +1320,16 @@ function TaskApp({ user }) {
   const listDragRef = useRef({});
   const [draggingListId, setDraggingListId] = useState(null);
 
-  // Sync queued offline edits whenever connection returns
+  // Merge queued offline edits with remote Firebase data whenever connection returns
   const flushPending = useCallback(async () => {
     if (!isPendingSync() || !navigator.onLine) return;
     const cached = loadCachedData();
     if (!cached) return;
     setSyncStatus("saving");
-    const ok = await saveData(cached);
+    const { ok, merged } = await mergeAndSaveData(cached);
+    if (ok && merged) {
+      setData(merged);
+    }
     setSyncStatus(ok ? "synced" : "offline");
   }, []);
 
@@ -1228,7 +1338,7 @@ function TaskApp({ user }) {
     const unsubData = onValue(
       DATA_REF,
       (snapshot) => {
-        // Never overwrite unsynced offline changes with older server data
+        // Merge instead of blindly overwriting when offline edits are pending
         if (isPendingSync()) {
           flushPending();
           return;
@@ -1292,7 +1402,10 @@ function TaskApp({ user }) {
 
     setSyncStatus("saving");
     saveTimer.current = setTimeout(async () => {
-      const ok = await saveData(d);
+      const { ok, merged } = await mergeAndSaveData(d);
+      if (ok && merged) {
+        setData(merged);
+      }
       setSyncStatus(ok ? "synced" : "offline");
     }, 400);
   }, []);
@@ -1316,79 +1429,98 @@ function TaskApp({ user }) {
   const categories = data.categories ?? [];
   const orderedLists = listOrder.map((id) => lists.find((l) => l.id === id)).filter(Boolean);
 
-  const addList = () => { const id = uid(); update((d) => ({ ...d, lists: [...(d.lists ?? []), { id, title: "New List", sort: "manual" }], listOrder: [...(d.listOrder ?? []), id] })); setActiveView(id); };
+  const addList = () => {
+    const id = uid();
+    update((d) => ({
+      ...d,
+      lists: [...(d.lists ?? []), { id, title: "New List", sort: "manual", updatedAt: now() }],
+      listOrder: [...(d.listOrder ?? []), id],
+    }));
+    setActiveView(id);
+  };
   const deleteList = (listId) => {
     update((d) => {
       const removedIds = (d.tasks ?? []).filter((t) => t.listId === listId).map((t) => t.id);
+      recordDeletedIds([listId, ...removedIds]);
       let ts = [...(d.tasks ?? [])];
       removedIds.forEach((tid) => { ts = clearAndCompactRank(ts, tid); });
       return { ...d, lists: (d.lists ?? []).filter((l) => l.id !== listId), tasks: ts.filter((t) => t.listId !== listId), listOrder: (d.listOrder ?? []).filter((id) => id !== listId) };
     });
     if (activeView === listId) setActiveView("__all__");
   };
-  const renameList = (listId, title) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, title } : l) }));
-  const sortList = (listId, sort) => update((d) => ({ ...d, lists: d.lists.map((l) => l.id === listId ? { ...l, sort } : l) }));
+  const renameList = (listId, title) =>
+    update((d) => ({ ...d, lists: (d.lists ?? []).map((l) => l.id === listId ? { ...l, title, updatedAt: now() } : l) }));
+  const sortList = (listId, sort) =>
+    update((d) => ({ ...d, lists: (d.lists ?? []).map((l) => l.id === listId ? { ...l, sort, updatedAt: now() } : l) }));
 
   const addTask = (listId, text, timeline = null, stakeholder = null, category = null) =>
     update((d) => ({
       ...d,
-      tasks: [...(d.tasks ?? []), { id: uid(), listId, text, rank: null, timeline: timeline ?? null, stakeholder: stakeholder ?? null, category: category ?? null, completed: false }],
+      tasks: [...(d.tasks ?? []), { id: uid(), listId, text, rank: null, timeline: timeline ?? null, stakeholder: stakeholder ?? null, category: category ?? null, completed: false, updatedAt: now() }],
     }));
-  const updateTask = (taskId, patch) => update((d) => ({ ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, ...patch } : t) }));
-  const deleteTask = (taskId) => update((d) => ({ ...d, tasks: clearAndCompactRank(d.tasks, taskId).filter((t) => t.id !== taskId) }));
+  const updateTask = (taskId, patch) =>
+    update((d) => ({ ...d, tasks: (d.tasks ?? []).map((t) => t.id === taskId ? { ...t, ...patch, updatedAt: now() } : t) }));
+  const deleteTask = (taskId) => {
+    recordDeletedIds([taskId]);
+    update((d) => ({ ...d, tasks: clearAndCompactRank(d.tasks ?? [], taskId).filter((t) => t.id !== taskId) }));
+  };
   const completeTask = (taskId) => update((d) => {
-    const task = d.tasks.find((t) => t.id === taskId);
+    const task = (d.tasks ?? []).find((t) => t.id === taskId);
     if (!task) return d;
+    const tsNow = now();
     if (!task.completed) {
-      const ts = clearAndCompactRank(d.tasks, taskId).map((t) => t.id === taskId ? { ...t, completed: true } : t);
+      const ts = clearAndCompactRank(d.tasks ?? [], taskId).map((t) => t.id === taskId ? { ...t, completed: true, updatedAt: tsNow } : t);
       return { ...d, tasks: ts };
     }
-    return { ...d, tasks: d.tasks.map((t) => t.id === taskId ? { ...t, completed: false } : t) };
+    return { ...d, tasks: (d.tasks ?? []).map((t) => t.id === taskId ? { ...t, completed: false, updatedAt: tsNow } : t) };
   });
-  const changeRank = (taskId, r) => update((d) => ({ ...d, tasks: applySmartRank(d.tasks, taskId, r) }));
+  const changeRank = (taskId, r) => update((d) => ({ ...d, tasks: applySmartRank(d.tasks ?? [], taskId, r) }));
   const changeTimeline = (taskId, v) =>
     update((d) => ({
       ...d,
-      tasks: d.tasks.map((t) =>
+      tasks: (d.tasks ?? []).map((t) =>
         t.id === taskId
-          ? { ...t, timeline: v === "Q" || v === "T" || v === "2" || v === "W" ? v : null, today: null }
+          ? { ...t, timeline: v === "Q" || v === "T" || v === "2" || v === "W" ? v : null, today: null, updatedAt: now() }
           : t
       ),
     }));
   const changeStakeholder = (taskId, s) =>
     update((d) => ({
       ...d,
-      tasks: d.tasks.map((t) => (t.id === taskId ? { ...t, stakeholder: s ?? null } : t)),
+      tasks: (d.tasks ?? []).map((t) => (t.id === taskId ? { ...t, stakeholder: s ?? null, updatedAt: now() } : t)),
     }));
   const changeCategory = (taskId, c) =>
     update((d) => ({
       ...d,
-      tasks: d.tasks.map((t) => (t.id === taskId ? { ...t, category: c ?? null } : t)),
+      tasks: (d.tasks ?? []).map((t) => (t.id === taskId ? { ...t, category: c ?? null, updatedAt: now() } : t)),
     }));
 
   // Stakeholder CRUD & Reorder
   const addStakeholder = (name, abbr) =>
     update((d) => ({
       ...d,
-      stakeholders: [...(d.stakeholders ?? []), { id: uid(), name, abbr: abbr.toUpperCase() }],
+      stakeholders: [...(d.stakeholders ?? []), { id: uid(), name, abbr: abbr.toUpperCase(), updatedAt: now() }],
     }));
   const updateStakeholder = (id, patch) =>
     update((d) => ({
       ...d,
-      stakeholders: (d.stakeholders ?? []).map((s) => (s.id === id ? { ...s, ...patch } : s)),
+      stakeholders: (d.stakeholders ?? []).map((s) => (s.id === id ? { ...s, ...patch, updatedAt: now() } : s)),
     }));
-  const deleteStakeholder = (id) =>
+  const deleteStakeholder = (id) => {
+    recordDeletedIds([id]);
     update((d) => {
       const target = (d.stakeholders ?? []).find((s) => s.id === id);
       const removedAbbr = target?.abbr?.toUpperCase();
+      const tsNow = now();
       return {
         ...d,
         stakeholders: (d.stakeholders ?? []).filter((s) => s.id !== id),
         tasks: (d.tasks ?? []).map((t) =>
-          t.stakeholder?.toUpperCase() === removedAbbr ? { ...t, stakeholder: null } : t
+          t.stakeholder?.toUpperCase() === removedAbbr ? { ...t, stakeholder: null, updatedAt: tsNow } : t
         ),
       };
     });
+  };
   const reorderStakeholders = (fromId, toId) =>
     update((d) => {
       const arr = [...(d.stakeholders ?? [])];
@@ -1397,32 +1529,35 @@ function TaskApp({ user }) {
       if (fi < 0 || ti < 0) return d;
       const [moved] = arr.splice(fi, 1);
       arr.splice(ti, 0, moved);
-      return { ...d, stakeholders: arr };
+      return { ...d, stakeholders: arr.map((s) => ({ ...s, updatedAt: now() })) };
     });
 
   // Category CRUD & Reorder
   const addCategory = (name, abbr) =>
     update((d) => ({
       ...d,
-      categories: [...(d.categories ?? []), { id: uid(), name, abbr: abbr.toUpperCase() }],
+      categories: [...(d.categories ?? []), { id: uid(), name, abbr: abbr.toUpperCase(), updatedAt: now() }],
     }));
   const updateCategory = (id, patch) =>
     update((d) => ({
       ...d,
-      categories: (d.categories ?? []).map((c) => (c.id === id ? { ...c, ...patch } : c)),
+      categories: (d.categories ?? []).map((c) => (c.id === id ? { ...c, ...patch, updatedAt: now() } : c)),
     }));
-  const deleteCategory = (id) =>
+  const deleteCategory = (id) => {
+    recordDeletedIds([id]);
     update((d) => {
       const target = (d.categories ?? []).find((c) => c.id === id);
       const removedAbbr = target?.abbr?.toUpperCase();
+      const tsNow = now();
       return {
         ...d,
         categories: (d.categories ?? []).filter((c) => c.id !== id),
         tasks: (d.tasks ?? []).map((t) =>
-          t.category?.toUpperCase() === removedAbbr ? { ...t, category: null } : t
+          t.category?.toUpperCase() === removedAbbr ? { ...t, category: null, updatedAt: tsNow } : t
         ),
       };
     });
+  };
   const reorderCategories = (fromId, toId) =>
     update((d) => {
       const arr = [...(d.categories ?? [])];
@@ -1431,7 +1566,7 @@ function TaskApp({ user }) {
       if (fi < 0 || ti < 0) return d;
       const [moved] = arr.splice(fi, 1);
       arr.splice(ti, 0, moved);
-      return { ...d, categories: arr };
+      return { ...d, categories: arr.map((c) => ({ ...c, updatedAt: now() })) };
     });
 
   const onTaskDragStart = (taskId) => { taskDragRef.current = { taskId }; setDraggingTaskId(taskId); };
@@ -1441,13 +1576,12 @@ function TaskApp({ user }) {
     const { taskId } = taskDragRef.current;
     if (!taskId || taskId === overTaskId) { onTaskDragEnd(); return; }
     update((d) => {
-      let ts = [...d.tasks];
+      let ts = [...(d.tasks ?? [])];
       const fi = ts.findIndex((t) => t.id === taskId);
       const ti = ts.findIndex((t) => t.id === overTaskId);
       if (fi < 0 || ti < 0) return d;
       const [moved] = ts.splice(fi, 1);
-      moved.listId = toListId;
-      ts.splice(ti, 0, moved);
+      ts.splice(ti, 0, { ...moved, listId: toListId, updatedAt: now() });
       return { ...d, tasks: ts };
     });
     onTaskDragEnd();
@@ -1460,7 +1594,7 @@ function TaskApp({ user }) {
     const { listId } = listDragRef.current;
     if (!listId || listId === toListId) { onListDragEnd(); return; }
     update((d) => {
-      const order = [...d.listOrder];
+      const order = [...(d.listOrder ?? [])];
       const fi = order.indexOf(listId), ti = order.indexOf(toListId);
       if (fi < 0 || ti < 0) return d;
       order.splice(fi, 1); order.splice(ti, 0, listId);
